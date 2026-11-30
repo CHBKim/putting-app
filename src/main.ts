@@ -188,13 +188,47 @@ function jumpTo(i: number) {
   canvas.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
+function diagnosticsBlock(a: Analysis, showImage: boolean): HTMLElement {
+  const d = a.diag;
+  const box = document.createElement('details');
+  box.className = 'diag';
+  box.open = showImage;
+  const sum = document.createElement('summary');
+  sum.textContent = '분석 정보 (문제가 있으면 이 부분을 캡처해서 보내 주세요)';
+  const ua = navigator.userAgent.match(/(iPhone OS [\d_]+|Version\/[\d.]+|Chrome\/[\d.]+)/g)?.join(' ') ?? '';
+  const pre = document.createElement('pre');
+  pre.textContent = [
+    `픽셀 읽기: ${d.pixelSource} (프레임 형식 ${d.frameFormat})`,
+    `공을 찾은 프레임: ${d.framesWithBall} / ${d.framesAnalysed}`,
+    `첫 프레임 평균 색 RGB: ${d.firstMeanRgb.join(', ')}`,
+    `퍼트: ${a.putts.length}개 · ${a.seconds.toFixed(1)}초`,
+    `브라우저: ${ua}`,
+  ].join('\n');
+  box.append(sum, pre);
+  if (showImage && d.firstSmall) {
+    const img = d.firstSmall;
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const id = new ImageData(img.width, img.height);
+    for (let i = 0; i < img.width * img.height; i++) {
+      for (let k = 0; k < 3; k++) id.data[i * 4 + k] = img.data[i * img.channels + k];
+      id.data[i * 4 + 3] = 255;
+    }
+    c.getContext('2d')!.putImageData(id, 0, 0);
+    const cap = document.createElement('p');
+    cap.textContent = '분석기가 본 첫 프레임 (회전 전):';
+    box.append(cap, c);
+  }
+  return box;
+}
+
 function renderPutts(a: Analysis) {
   puttsBox.replaceChildren();
   if (!a.putts.length) {
     const p = document.createElement('p');
     p.className = 'verdict warn';
     p.textContent = '퍼트를 찾지 못했어요. 공이 화면 안에서 멈춰 있다가 굴러가는 장면이 있는지, 공이 흰색인지 확인해 주세요.';
-    puttsBox.append(p);
+    puttsBox.append(p, diagnosticsBlock(a, true));
     return;
   }
   a.putts.forEach((p: Putt, n: number) => {
@@ -222,6 +256,7 @@ function renderPutts(a: Analysis) {
     card.append(btn);
     puttsBox.append(card);
   });
+  puttsBox.append(diagnosticsBlock(a, false));
 }
 
 analyzeBtn.addEventListener('click', async () => {

@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import type { Img } from '../src/ball';
 import type { FrameAccess } from '../src/pipeline';
+import { yuvAccess } from '../src/yuv';
 
 export function rawAccess(buf: Uint8Array, width: number, height: number): FrameAccess {
   return {
@@ -30,19 +31,30 @@ export function rawAccess(buf: Uint8Array, width: number, height: number): Frame
   };
 }
 
-/** Calls onFrame(index, access) for each frame in presentation order. */
+/**
+ * Calls onFrame(index, access) for each frame in presentation order. Frames come
+ * as raw YUV 4:2:0 and go through the same converter the browser uses.
+ */
 export function forEachFrame(path: string, width: number, height: number,
   onFrame: (i: number, fa: FrameAccess) => void): Promise<number> {
   return new Promise((resolve, reject) => {
     const p = spawn('ffmpeg', ['-v', 'error', '-noautorotate', '-i', path, '-map', '0:v:0',
-      '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
-    const size = width * height * 3;
+      '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-']);
+    const cw = width >> 1, ch = height >> 1;
+    const size = width * height + 2 * cw * ch;
     let pending = Buffer.alloc(0);
     let n = 0;
     p.stdout.on('data', (chunk: Buffer) => {
       pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
       while (pending.length >= size) {
-        onFrame(n++, rawAccess(new Uint8Array(pending.buffer, pending.byteOffset, size), width, height));
+        const f = new Uint8Array(pending.buffer, pending.byteOffset, size);
+        onFrame(n++, yuvAccess({
+          width, height,
+          y: f, yStride: width,
+          u: f.subarray(width * height), uStride: cw,
+          v: f.subarray(width * height + cw * ch), vStride: cw,
+          nv12: false, fullRange: false, bt601: false,
+        }));
         pending = pending.subarray(size);
       }
     });

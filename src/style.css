@@ -121,3 +121,8 @@ button:disabled { opacity: .5; cursor: default; }
 .putt dt { color: var(--muted); }
 .putt dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .putt button { min-height: 44px; }
+
+.diag { margin-top: 12px; font-size: 13px; color: var(--muted); }
+.diag summary { cursor: pointer; padding: 6px 0; }
+.diag pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; font-size: 12px; color: var(--text); }
+.diag canvas { width: 100%; height: auto; border-radius: 8px; display: block; }

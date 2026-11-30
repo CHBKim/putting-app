@@ -27,7 +27,11 @@ function configOf(track: VideoTrack): VideoDecoderConfig {
   };
 }
 
-/** Run a decode of samples [start..end] (decode order); calls onFrame for each output. */
+/**
+ * Run a decode of samples [start..end] (decode order). `onFrame` runs for each
+ * output, one at a time, and may be async. Feeding pauses while frames wait for
+ * it, because phone decoders have only a few output buffers.
+ */
 async function decodeRange(
   track: VideoTrack,
   data: Uint8Array,
@@ -37,10 +41,17 @@ async function decodeRange(
   onProgress?: (fed: number) => void,
 ): Promise<void> {
   let error: unknown = null;
-  const pending: Promise<void>[] = [];
+  let chain: Promise<void> = Promise.resolve();
+  let waiting = 0;
   const dec = new VideoDecoder({
-    output: (f) => { pending.push(Promise.resolve(onFrame(f))); },
-    error: (e) => { error = e; },
+    output: (f) => {
+      waiting++;
+      chain = chain.then(async () => {
+        try { await onFrame(f); } catch (e) { error ??= e; try { f.close(); } catch { /* already closed */ } }
+        finally { waiting--; }
+      });
+    },
+    error: (e) => { error ??= e; },
   });
   dec.configure(configOf(track));
   for (let d = start; d <= end; d++) {
@@ -51,12 +62,11 @@ async function decodeRange(
       timestamp: toUs(s.cts, track.timescale),
       data: data.subarray(s.offset, s.offset + s.size),
     }));
-    // keep memory bounded on phones
-    while (dec.decodeQueueSize > 16 && !error) await new Promise((r) => setTimeout(r, 1));
+    while ((dec.decodeQueueSize > 8 || waiting > 3) && !error) await new Promise((r) => setTimeout(r, 1));
     onProgress?.(d - start + 1);
   }
-  if (!error) { try { await dec.flush(); } catch (e) { error = e; } }
-  await Promise.all(pending);
+  if (!error) { try { await dec.flush(); } catch (e) { error ??= e; } }
+  await chain;
   if (dec.state !== 'closed') dec.close();
   if (error) throw error instanceof Error ? error : new Error(String(error));
 }
@@ -165,17 +175,17 @@ export async function verifyAllFrames(
 export async function forEachFrame(
   track: VideoTrack,
   data: Uint8Array,
-  onFrame: (frame: VideoFrame, index: number) => void,
+  onFrame: (frame: VideoFrame, index: number) => void | Promise<void>,
   onProgress: (done: number, total: number) => void,
 ): Promise<void> {
   const index = new Map<number, number>();
   track.frames.forEach((f) => index.set(toUs(f.cts, track.timescale), f.index));
   const total = track.samples.length;
   let done = 0;
-  await decodeRange(track, data, 0, total - 1, (frame) => {
+  await decodeRange(track, data, 0, total - 1, async (frame) => {
     try {
       const i = index.get(frame.timestamp);
-      if (i !== undefined) onFrame(frame, i);
+      if (i !== undefined) await onFrame(frame, i);
     } finally {
       frame.close();
       if (++done % 10 === 0 || done === total) onProgress(done, total);
