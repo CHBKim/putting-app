@@ -104,3 +104,20 @@ button:disabled { opacity: .5; cursor: default; }
 
 .actions { display: grid; gap: 8px; }
 @media (min-width: 560px) { .actions { grid-template-columns: 1fr 1fr; } }
+
+.speed { margin: 0 0 16px; }
+.putt {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  margin-top: 12px;
+}
+.putt h2 { margin: 0 0 4px; font-size: 14px; color: var(--muted); font-weight: 600; }
+.putt .big { font-size: 40px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.putt .big small { font-size: 18px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+.putt .note { margin: 2px 0 10px; color: var(--muted); font-size: 13px; }
+.putt dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 12px; font-size: 14px; }
+.putt dt { color: var(--muted); }
+.putt dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.putt button { min-height: 44px; }

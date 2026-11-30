@@ -160,3 +160,27 @@ export async function verifyAllFrames(
     seconds: (performance.now() - t0) / 1000,
   };
 }
+
+/** Decode every frame once, in decode order, and hand each to `onFrame` with its presentation index. */
+export async function forEachFrame(
+  track: VideoTrack,
+  data: Uint8Array,
+  onFrame: (frame: VideoFrame, index: number) => void,
+  onProgress: (done: number, total: number) => void,
+): Promise<void> {
+  const index = new Map<number, number>();
+  track.frames.forEach((f) => index.set(toUs(f.cts, track.timescale), f.index));
+  const total = track.samples.length;
+  let done = 0;
+  await decodeRange(track, data, 0, total - 1, (frame) => {
+    try {
+      const i = index.get(frame.timestamp);
+      if (i !== undefined) onFrame(frame, i);
+    } finally {
+      frame.close();
+      if (++done % 10 === 0 || done === total) onProgress(done, total);
+    }
+  });
+  // let the last progress paint
+  await new Promise((r) => setTimeout(r, 0));
+}

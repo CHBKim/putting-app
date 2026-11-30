@@ -1,6 +1,8 @@
 import { demux, type VideoTrack } from './demux';
 import { checkSupport, FrameSource, verifyAllFrames } from './decoder';
 import { framesToCsv, summarize, type TimingSummary } from './timing';
+import { analyzeVideo, type Analysis } from './analyze';
+import type { Putt } from './track';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const fileInput = $<HTMLInputElement>('file');
@@ -13,6 +15,9 @@ const slider = $<HTMLInputElement>('slider');
 const label = $('frame-label');
 const verifyBtn = $<HTMLButtonElement>('verify');
 const verifyOut = $('verify-result');
+const analyzeBtn = $<HTMLButtonElement>('analyze');
+const analyzeOut = $('analyze-status');
+const puttsBox = $('putts');
 
 let track: VideoTrack | null = null;
 let data: Uint8Array | null = null;
@@ -20,6 +25,8 @@ let source: FrameSource | null = null;
 let fileName = '';
 let wanted = 0;
 let drawing = false;
+let analysis: Analysis | null = null;
+let lastBitmap: ImageBitmap | null = null;
 
 const sec = (t: number) => `${t.toFixed(4)} s`;
 const ms = (t: number) => `${(t * 1000).toFixed(3)} ms`;
@@ -64,10 +71,14 @@ function reset() {
   result.hidden = true;
   verifyOut.textContent = '';
   label.textContent = '';
+  analysis = null;
+  lastBitmap = null;
+  analyzeOut.textContent = '';
+  puttsBox.replaceChildren();
 }
 
 function setControls(on: boolean) {
-  for (const id of ['prev', 'next', 'verify']) $<HTMLButtonElement>(id).disabled = !on;
+  for (const id of ['prev', 'next', 'verify', 'analyze']) $<HTMLButtonElement>(id).disabled = !on;
   slider.disabled = !on;
 }
 
@@ -117,6 +128,7 @@ async function drawLoop() {
 }
 
 function draw(bmp: ImageBitmap, rotation: number) {
+  lastBitmap = bmp;
   const swap = rotation % 180 !== 0;
   const w = swap ? bmp.height : bmp.width;
   const h = swap ? bmp.width : bmp.height;
@@ -129,8 +141,107 @@ function draw(bmp: ImageBitmap, rotation: number) {
   ctx.translate(w / 2, h / 2);
   ctx.rotate((rotation * Math.PI) / 180);
   ctx.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+  if (analysis && track) {
+    // overlay in coded-frame pixels
+    const k = bmp.width / track.codedWidth;
+    ctx.translate(-bmp.width / 2, -bmp.height / 2);
+    ctx.scale(k, k);
+    drawOverlay(Number(slider.value), 1 / k);
+  }
   ctx.restore();
 }
+
+function drawOverlay(i: number, px: number) {
+  if (!analysis) return;
+  for (const p of analysis.putts) {
+    if (i < p.path[0].frame || i > p.path[p.path.length - 1].frame + 30) continue;
+    // path and fitted points
+    ctx.lineWidth = 2 * px;
+    ctx.strokeStyle = 'rgba(255, 214, 10, 0.9)';
+    ctx.beginPath();
+    p.path.forEach((q, n) => (n ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 214, 10, 0.95)';
+    for (const q of p.path) if (p.fitFrames.includes(q.frame)) { ctx.beginPath(); ctx.arc(q.x, q.y, 3 * px, 0, 2 * Math.PI); ctx.fill(); }
+    // rest position
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    const r = p.diameterPx / 2;
+    ctx.beginPath(); ctx.arc(p.rest.x, p.rest.y, r, 0, 2 * Math.PI); ctx.setLineDash([6 * px, 6 * px]); ctx.stroke(); ctx.setLineDash([]);
+  }
+  const fr = analysis.frames[i];
+  if (!fr) return;
+  for (const b of fr.balls) {
+    ctx.lineWidth = 3 * px;
+    ctx.strokeStyle = b.atEdge ? 'rgba(255, 99, 71, 0.95)' : 'rgba(52, 211, 153, 0.95)';
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.minor / 2, 0, 2 * Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(b.x - 6 * px, b.y); ctx.lineTo(b.x + 6 * px, b.y); ctx.moveTo(b.x, b.y - 6 * px); ctx.lineTo(b.x, b.y + 6 * px); ctx.stroke();
+  }
+}
+
+function redraw() {
+  if (lastBitmap && track) draw(lastBitmap, track.rotation);
+}
+
+function jumpTo(i: number) {
+  slider.value = String(i);
+  show(i);
+  canvas.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function renderPutts(a: Analysis) {
+  puttsBox.replaceChildren();
+  if (!a.putts.length) {
+    const p = document.createElement('p');
+    p.className = 'verdict warn';
+    p.textContent = '퍼트를 찾지 못했어요. 공이 화면 안에서 멈춰 있다가 굴러가는 장면이 있는지, 공이 흰색인지 확인해 주세요.';
+    puttsBox.append(p);
+    return;
+  }
+  a.putts.forEach((p: Putt, n: number) => {
+    const card = document.createElement('section');
+    card.className = 'putt';
+    const fmt = (v: number, d = 2) => v.toFixed(d);
+    const rows: [string, string][] = [
+      ['구간 평균 속도', `${fmt(p.averageSpeed)} m/s`],
+      ['감속', `${fmt(p.deceleration)} m/s²`],
+      ['임팩트', `프레임 ${p.impactFrame + 1} · ${fmt(p.impactTime, 4)} s`],
+      ['계산 구간', `${Math.round(p.windowMm[0])}–${Math.round(p.windowMm[1])} mm · ${p.pointsUsed}프레임`],
+      ['자 (공 지름)', `${fmt(p.diameterPx, 1)} px → ${fmt(p.mmPerPx, 3)} mm/px`],
+      ['맞춤 오차', `${fmt(p.residualMm)} mm`],
+    ];
+    card.innerHTML = `
+      <h2>퍼트 ${n + 1}</h2>
+      <div class="big">${fmt(p.launchSpeed)}<small>m/s</small></div>
+      <p class="note">볼 스피드 (임팩트 순간)</p>
+      <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary';
+    btn.textContent = '임팩트 프레임 보기';
+    btn.addEventListener('click', () => jumpTo(p.impactFrame));
+    card.append(btn);
+    puttsBox.append(card);
+  });
+}
+
+analyzeBtn.addEventListener('click', async () => {
+  if (!track || !data) return;
+  analyzeBtn.disabled = true;
+  puttsBox.replaceChildren();
+  try {
+    analysis = await analyzeVideo(track, data, (done, total) => {
+      analyzeOut.textContent = `공 찾는 중… ${done} / ${total}`;
+    });
+    const seen = analysis.frames.filter((f) => f.balls.length).length;
+    analyzeOut.textContent = `${analysis.frames.length}프레임 중 ${seen}프레임에서 공을 찾았어요 (${analysis.seconds.toFixed(1)}초 걸림).`;
+    renderPutts(analysis);
+    redraw();
+  } catch (e) {
+    analyzeOut.textContent = `분석 오류: ${(e as Error).message ?? e}`;
+  } finally {
+    analyzeBtn.disabled = false;
+  }
+});
 
 const step = (d: number) => {
   if (!track) return;
@@ -168,7 +279,16 @@ verifyBtn.addEventListener('click', async () => {
 
 $('csv').addEventListener('click', () => {
   if (!track) return;
-  const blob = new Blob([framesToCsv(track.frames)], { type: 'text/csv' });
+  let csv = framesToCsv(track.frames);
+  if (analysis) {
+    const a = analysis;
+    csv = csv.trimEnd().split('\n').map((line, n) => {
+      if (n === 0) return line + ',ball_x_px,ball_y_px,ball_width_px,ball_at_edge';
+      const b = a.frames[n - 1]?.balls[0];
+      return line + (b ? `,${b.x.toFixed(2)},${b.y.toFixed(2)},${b.minor.toFixed(2)},${b.atEdge ? 1 : 0}` : ',,,,');
+    }).join('\n') + '\n';
+  }
+  const blob = new Blob([csv], { type: 'text/csv' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = fileName.replace(/\.[^.]+$/, '') + '_frames.csv';

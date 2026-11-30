@@ -10,7 +10,7 @@
 <body>
   <header>
     <h1>퍼팅 분석기</h1>
-    <p class="sub">1단계 · 영상 프레임과 시각 읽기</p>
+    <p class="sub">2단계 · 공 찾기와 볼 스피드</p>
   </header>
 
   <main>
@@ -34,6 +34,12 @@
         <div><dt>코덱 · 크기</dt><dd id="i-codec"></dd></div>
       </dl>
 
+      <div class="speed">
+        <button id="analyze" type="button">공 찾고 볼 스피드 재기</button>
+        <p id="analyze-status" class="status"></p>
+        <div id="putts"></div>
+      </div>
+
       <div class="viewer">
         <canvas id="canvas"></canvas>
         <div id="frame-label" class="frame-label"></div>
@@ -46,8 +52,8 @@
       </div>
 
       <div class="actions">
-        <button id="verify" type="button">모든 프레임 디코딩 검사</button>
-        <button id="csv" type="button" class="secondary">프레임 시각 CSV 저장</button>
+        <button id="verify" type="button" class="secondary">모든 프레임 디코딩 검사</button>
+        <button id="csv" type="button" class="secondary">프레임별 시각·공 위치 CSV 저장</button>
       </div>
       <p id="verify-result" class="status"></p>
     </section>
