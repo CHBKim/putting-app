@@ -48,6 +48,8 @@ export function setupBatch() {
         checks.push({ name: `${file.name} (오류: ${(e as Error).message ?? e})`, putts: [], tape: null });
       }
       renderTable(table, checks);
+      // a short pause lets the phone free the previous video's memory
+      await new Promise((r) => setTimeout(r, 100));
     }
     const v = judge(checks, repeats);
     status.textContent = `${files.length}개 영상 분석 끝 (${((performance.now() - t0) / 1000).toFixed(0)}초).`;

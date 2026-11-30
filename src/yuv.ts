@@ -74,12 +74,21 @@ export function yuvAccess(p: YuvPlanes): FrameAccess {
   };
 }
 
-/** Copy a decoded frame's planes. Returns null if the browser can't give YUV. */
+// One reusable copy buffer. A fresh 3 MB array per frame (10 000+ frames over a
+// practice session) left phones short of memory and the decoder failed
+// ("Decoder failure"). Frames are processed strictly one at a time, so the
+// planes returned below are only valid until the next call.
+let shared: Uint8Array | null = null;
+
+/** Copy a decoded frame's planes. Returns null if the browser can't give YUV.
+ *  The result shares one buffer: use it before calling again. */
 export async function planesOf(frame: VideoFrame): Promise<YuvPlanes | null> {
   const fmt = frame.format;
   if (fmt !== 'I420' && fmt !== 'NV12' && fmt !== 'I420A') return null;
   const rect = frame.visibleRect!;
-  const buf = new Uint8Array(frame.allocationSize());
+  const size = frame.allocationSize();
+  if (!shared || shared.length < size) shared = new Uint8Array(size);
+  const buf = shared.length === size ? shared : shared.subarray(0, size);
   const layout = await frame.copyTo(buf);
   const cs = frame.colorSpace;
   const nv12 = fmt === 'NV12';

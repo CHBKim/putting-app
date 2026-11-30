@@ -81,7 +81,7 @@ export class FrameSource {
     private track: VideoTrack,
     private data: Uint8Array,
     private maxWidth = 960,
-    private cacheRadius = 30,
+    private cacheRadius = 12, // 25 pictures ≈ 50 MB at 960 px; phones have little memory
   ) {
     track.frames.forEach((f) => this.usToIndex.set(toUs(f.cts, track.timescale), f.index));
     this.syncs = syncDecodeIndices(track.samples);
