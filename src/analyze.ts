@@ -23,6 +23,8 @@ export interface Analysis {
   putts: Putt[];
   seconds: number;
   diag: Diagnostics;
+  /** first frame at full resolution (coded orientation), when requested */
+  firstFrame?: Img;
 }
 
 function ctx2d(w: number, h: number): CanvasRenderingContext2D {
@@ -43,7 +45,9 @@ export async function analyzeVideo(
   track: VideoTrack,
   data: Uint8Array,
   onProgress: (done: number, total: number) => void,
+  opts: { captureFirstFrame?: boolean } = {},
 ): Promise<Analysis> {
+  let firstFrame: Img | undefined;
   const t0 = performance.now();
   const frames: FrameObs[] = new Array(track.frames.length);
   const diag: Diagnostics = {
@@ -78,6 +82,7 @@ export async function analyzeVideo(
     const planes = await planesOf(frame).catch(() => null);
     if (planes) { fa = yuvAccess(planes); diag.pixelSource ||= frame.format!; }
     else { fa = canvasAccess(frame); diag.pixelSource ||= 'canvas'; }
+    if (opts.captureFirstFrame && i === 0) firstFrame = fa.region(0, 0, fa.width, fa.height);
     if (!diag.firstSmall) {
       diag.firstSmall = fa.small(COARSE_SCALE);
       diag.firstMeanRgb = meanRgb(diag.firstSmall);
@@ -89,5 +94,5 @@ export async function analyzeVideo(
   }, onProgress);
 
   const done = frames.filter(Boolean);
-  return { frames: done, putts: findPutts(done), seconds: (performance.now() - t0) / 1000, diag };
+  return { frames: done, putts: findPutts(done), seconds: (performance.now() - t0) / 1000, diag, firstFrame };
 }

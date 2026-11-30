@@ -20,8 +20,14 @@ export interface BallObs {
   minor: number;
   /** blob touches the frame border (centre unreliable) */
   atEdge: boolean;
-  /** sub-pixel circle-fit diameter (px), only for round, still-looking balls */
+  /** sub-pixel circle fit (px): diameter and centre. Present when the edge is a
+   * clean circle — robust to a putter or line touching the ball. */
   circleDiameter?: number;
+  cx?: number;
+  cy?: number;
+  /** RMS of the circle fit (px). ≤ 1: clean still ball (usable as the ruler);
+   * up to 2.5: blurred moving ball (centre still good, size approximate). */
+  circleRms?: number;
 }
 
 /**
@@ -34,18 +40,47 @@ export function whiteness(r: number, g: number, b: number): number {
 }
 
 /**
- * Feature for the fine edge: neutrality counts more than brightness, so the
- * ball's shaded side (grey) still separates from the warm floor and its shadow.
+ * Feature for the fine edge: brightness of the darkest channel, minus a
+ * penalty for warm colours (wood, skin, floor shadow). Blue is not rewarded,
+ * so a ball lit bluish on one side and grey on the other stays one level, and
+ * green grass (dark in red) stays low.
  */
 export function ballness(r: number, g: number, b: number): number {
   const mn = r < g ? (r < b ? r : b) : g < b ? g : b;
-  return mn + 3 * (b - r);
+  // a ball lit by warm room light is slightly yellow (blue a little below
+  // red); only clearly warm colours (wood, skin, shadows on wood) are penalised
+  const warm = b - r + 15;
+  return mn + 3 * (warm < 0 ? warm : 0);
 }
 
 function featureMap(img: Img, fn: (r: number, g: number, b: number) => number): Float32Array {
   const { data, width, height, channels: c } = img;
   const out = new Float32Array(width * height);
   for (let i = 0, p = 0; i < out.length; i++, p += c) out[i] = fn(data[p], data[p + 1], data[p + 2]);
+  return out;
+}
+
+/**
+ * Box blur (radius r, separable). Removes fine texture such as grass blades
+ * or carpet pile; a symmetric blur keeps an edge at the same half-level spot.
+ */
+export function boxBlur(f: Float32Array, w: number, h: number, r = 2): Float32Array {
+  const tmp = new Float32Array(f.length), out = new Float32Array(f.length);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      let s = 0, n = 0;
+      for (let k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) { s += f[row + k]; n++; }
+      tmp[row + x] = s / n;
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      let s = 0, n = 0;
+      for (let k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) { s += tmp[k * w + x]; n++; }
+      out[y * w + x] = s / n;
+    }
+  }
   return out;
 }
 
@@ -96,6 +131,38 @@ function shape(b: Blob) {
 
 export interface Candidate { x: number; y: number; diameter: number }
 
+/** Binary erosion with a (2r+1)² square, separable. */
+function erode(m: Uint8Array, w: number, h: number, r: number): Uint8Array {
+  const t = new Uint8Array(m.length), o = new Uint8Array(m.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let v = 1;
+    for (let k = x - r; k <= x + r && v; k++) v = k >= 0 && k < w ? m[y * w + k] : 0;
+    t[y * w + x] = v;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let v = 1;
+    for (let k = y - r; k <= y + r && v; k++) v = k >= 0 && k < h ? t[k * w + x] : 0;
+    o[y * w + x] = v;
+  }
+  return o;
+}
+
+/** Binary dilation with a (2r+1)² square, separable. */
+function dilate(m: Uint8Array, w: number, h: number, r: number): Uint8Array {
+  const t = new Uint8Array(m.length), o = new Uint8Array(m.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let v = 0;
+    for (let k = Math.max(0, x - r); k <= Math.min(w - 1, x + r) && !v; k++) v = m[y * w + k];
+    t[y * w + x] = v;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let v = 0;
+    for (let k = Math.max(0, y - r); k <= Math.min(h - 1, y + r) && !v; k++) v = t[k * w + x];
+    o[y * w + x] = v;
+  }
+  return o;
+}
+
 /**
  * Coarse search on a downscaled frame. Returns ball-like blobs in
  * full-resolution coordinates (multiply by `scale`).
@@ -103,8 +170,11 @@ export interface Candidate { x: number; y: number; diameter: number }
 export function findCandidates(small: Img, scale: number, threshold = 140): Candidate[] {
   const { width: w, height: h } = small;
   const f = featureMap(small, whiteness);
-  const mask = new Uint8Array(w * h);
-  for (let i = 0; i < f.length; i++) mask[i] = f[i] >= threshold ? 1 : 0;
+  const raw = new Uint8Array(w * h);
+  for (let i = 0; i < f.length; i++) raw[i] = f[i] >= threshold ? 1 : 0;
+  // Opening (erode, then dilate) removes thin white things — mat lines, tape
+  // edges — and cuts thin bridges that join the ball to a line or the putter.
+  const mask = dilate(erode(raw, w, h, 2), w, h, 2);
   const { blobs } = components(mask, w, h);
   const out: Candidate[] = [];
   for (const b of blobs) {
@@ -188,7 +258,7 @@ export function refine(
   hintY: number,
 ): BallObs | null {
   const { width: w, height: h } = roi;
-  const f = featureMap(roi, ballness);
+  const f = boxBlur(featureMap(roi, ballness), roi.width, roi.height);
   const ball = percentile(f, 0.97);
   const floor = percentile(f, 0.25);
   if (ball - floor < 60) return null;
@@ -266,9 +336,15 @@ function fitCircle(pts: [number, number][]): { x: number; y: number; r: number }
  * centre, find where the feature crosses halfway between that ray's inside and
  * outside levels, then fit a circle and drop outliers (red line, glare).
  */
-export function measureCircle(roi: Img, offsetX: number, offsetY: number, cx: number, cy: number, dGuess: number): Circle | null {
+/**
+ * mode 'outer': take the outermost strong edge on each ray (robust start).
+ * mode 'near': take the edge nearest the guessed radius, even a weak one — a
+ *   thin white rim outside a stripe counts, far-off grass highlights do not.
+ */
+export function measureCircle(roi: Img, offsetX: number, offsetY: number, cx: number, cy: number, dGuess: number,
+  mode: 'outer' | 'near' = 'outer'): Circle | null {
   const { width: w, height: h } = roi;
-  const f = featureMap(roi, ballness);
+  const f = boxBlur(featureMap(roi, ballness), w, h);
   const R = dGuess / 2, x0 = cx - offsetX, y0 = cy - offsetY;
   const edges: [number, number][] = [];
   for (let k = 0; k < 72; k++) {
@@ -281,18 +357,34 @@ export function measureCircle(roi: Img, offsetX: number, offsetY: number, cx: nu
     ins.sort((p, q) => p - q); outs.sort((p, q) => p - q);
     const inside = ins[ins.length >> 1], outside = outs[outs.length >> 1];
     if (inside - outside < 60) continue;
-    const half = (inside + outside) / 2;
-    // last crossing walking inward from outside, so interior spots don't count
-    let prev = at(1.4 * R);
-    for (let r = 1.4 * R - 0.25; r >= 0.6 * R; r -= 0.25) {
-      const v = at(r);
-      if (prev < half && v >= half) {
-        const re = r + 0.25 * (v - half) / (v - prev);
-        edges.push([x0 + dx * re, y0 + dy * re]);
-        break;
+    // Edge = steepest drop along the ray. Shading inside the ball changes
+    // slowly; the ball-to-floor boundary is a step even on the shaded side,
+    // and a blurred step is steepest exactly at the step.
+    // Shading inside the ball can make a second, inner drop; the silhouette is
+    // always the outermost one, so take the outermost strong peak.
+    const g = (r: number) => at(r - 1) - at(r + 1);
+    let maxG = 0;
+    for (let r = 0.55 * R; r <= 1.45 * R; r += 0.5) maxG = Math.max(maxG, g(r));
+    let bestR = -1, bestG = 0;
+    if (mode === 'outer') {
+      const need = Math.max(0.4 * maxG, 0.15 * (inside - outside));
+      for (let r = 1.45 * R; r >= 0.55 * R; r -= 0.5) {
+        const v = g(r);
+        if (v >= need && v >= g(r + 0.5) && v >= g(r - 0.5)) { bestR = r; bestG = v; break; }
       }
-      prev = v;
+    } else {
+      const need = 0.1 * (inside - outside), tol = Math.max(3, 0.12 * R);
+      let bestD = Infinity;
+      for (let r = R - tol; r <= R + tol; r += 0.5) {
+        const v = g(r);
+        if (v >= need && v >= g(r + 0.5) && v >= g(r - 0.5) && Math.abs(r - R) < bestD) { bestD = Math.abs(r - R); bestR = r; bestG = v; }
+      }
     }
+    if (bestR < 0) continue;
+    // parabolic refinement of the peak
+    const gm = g(bestR - 0.5), gp = g(bestR + 0.5), den = gm - 2 * bestG + gp;
+    const re = bestR + (den < 0 ? (0.5 * 0.5 * (gm - gp)) / den : 0);
+    edges.push([x0 + dx * re, y0 + dy * re]);
   }
   let pts = edges;
   if (pts.length < 24) return null;

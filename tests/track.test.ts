@@ -5,7 +5,7 @@ import { findPutts, polyfit, type FrameObs } from '../src/track';
 const D = 89; // px
 const MM = 42.67 / D;
 const ball = (x: number, y: number, extra: Partial<BallObs> = {}): BallObs =>
-  ({ x, y, areaDiameter: D, major: D, minor: D, atEdge: false, circleDiameter: D, ...extra });
+  ({ x, y, areaDiameter: D, major: D, minor: D, atEdge: false, circleDiameter: D, cx: x, cy: y, ...extra });
 
 /** 120 fps: still ball, then a roll with launch v0 (m/s) and constant deceleration a (m/s²). */
 function synth(v0: number, a: number, impactAt = 0.5, jitterPx = 0): FrameObs[] {
@@ -45,5 +45,29 @@ describe('putt speed from a track', () => {
     const t = [0, 1, 2, 3], y = t.map((x) => 2 + 3 * x - 0.5 * x * x);
     const c = polyfit(t, y, 2);
     expect(c[0]).toBeCloseTo(2); expect(c[1]).toBeCloseTo(3); expect(c[2]).toBeCloseTo(-0.5);
+  });
+});
+
+describe('skid then roll', () => {
+  it('finds the rolling speed and when rolling starts', async () => {
+    const { fitTwoPhase } = await import('../src/track');
+    // v0 1.4 m/s, skid decel 1.8 until 0.22 s, then rolling decel 0.3
+    const t: number[] = [], s: number[] = [];
+    for (let i = 1; i < 70; i++) {
+      const ti = i / 120, tr = 0.22, a1 = 1.8, a2 = 0.3, v0 = 1.4;
+      const before = Math.min(ti, tr), after = Math.max(0, ti - tr);
+      t.push(ti); s.push(v0 * ti - (0.5 * a1 * before * before + a1 * tr * after) - 0.5 * a2 * after * after);
+    }
+    const r = fitTwoPhase(t, s)!;
+    expect(r.v0).toBeCloseTo(1.4, 2);
+    expect(r.vr).toBeCloseTo(1.4 - 1.8 * 0.22, 1);
+    expect(Math.abs(r.tr - 0.22)).toBeLessThan(0.02);
+  });
+
+  it('reports nothing for a plain constant-deceleration roll', async () => {
+    const { fitTwoPhase } = await import('../src/track');
+    const t: number[] = [], s: number[] = [];
+    for (let i = 1; i < 60; i++) { const ti = i / 120; t.push(ti); s.push(1.2 * ti - 0.5 * 0.4 * ti * ti); }
+    expect(fitTwoPhase(t, s)).toBeNull();
   });
 });

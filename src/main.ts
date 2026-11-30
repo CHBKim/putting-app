@@ -3,6 +3,7 @@ import { checkSupport, FrameSource, verifyAllFrames } from './decoder';
 import { framesToCsv, summarize, type TimingSummary } from './timing';
 import { analyzeVideo, type Analysis } from './analyze';
 import type { Putt } from './track';
+import { setupBatch } from './batch';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const fileInput = $<HTMLInputElement>('file');
@@ -236,8 +237,10 @@ function renderPutts(a: Analysis) {
     card.className = 'putt';
     const fmt = (v: number, d = 2) => v.toFixed(d);
     const rows: [string, string][] = [
-      ['구간 평균 속도', `${fmt(p.averageSpeed)} m/s`],
-      ['감속', `${fmt(p.deceleration)} m/s²`],
+      ['굴러가기 시작 속도', p.rollSpeed !== undefined ? `${fmt(p.rollSpeed)} m/s (${fmt(p.rollStartTime! * 1000, 0)} ms 뒤)` : '화면 밖'],
+      ['계산 방식', p.launchMethod === 'two-phase' ? '미끄럼→구름 모델' : '처음 30 cm 2차식'],
+      ['미끄러질 때 감속', p.skidDecel !== undefined ? `${fmt(p.skidDecel)} m/s²` : `${fmt(p.deceleration)} m/s²`],
+      ['구를 때 감속', p.rollDecel !== undefined ? `${fmt(p.rollDecel)} m/s²` : '–'],
       ['임팩트', `프레임 ${p.impactFrame + 1} · ${fmt(p.impactTime, 4)} s`],
       ['계산 구간', `${Math.round(p.windowMm[0])}–${Math.round(p.windowMm[1])} mm · ${p.pointsUsed}프레임`],
       ['자 (공 지름)', `${fmt(p.diameterPx, 1)} px → ${fmt(p.mmPerPx, 3)} mm/px`],
@@ -330,3 +333,5 @@ $('csv').addEventListener('click', () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
+
+setupBatch();

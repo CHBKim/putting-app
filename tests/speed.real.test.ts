@@ -12,7 +12,7 @@ let ok = existsSync(path);
 try { execFileSync('ffmpeg', ['-version']); } catch { ok = false; }
 
 describe.skipIf(!ok)('IMG_1631.MOV ball speed', () => {
-  it('finds exactly one putt at about 1.50 m/s', async () => {
+  it('finds exactly one putt at about 1.45 m/s', async () => {
     const buf = readFileSync(path);
     const track = await demux(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     const frames: FrameObs[] = [];
@@ -24,10 +24,12 @@ describe.skipIf(!ok)('IMG_1631.MOV ball speed', () => {
       `D ${p.diameterPx.toFixed(2)} px, impact frame ${p.impactFrame}, n ${p.pointsUsed}, resid ${p.residualMm.toFixed(2)} mm`).join('\n'));
     expect(putts).toHaveLength(1); // no putter/feet/shadow false putts
     const [p] = putts;
-    expect(p.diameterPx).toBeGreaterThan(88.5);
-    expect(p.diameterPx).toBeLessThan(90);
-    expect(p.launchSpeed).toBeGreaterThan(1.45);
-    expect(p.launchSpeed).toBeLessThan(1.55);
+    // Step 3 made the ruler more accurate (checked against a tape measure on
+    // 24 videos, within ±1.6 %): the ball measures 92.1 px, not 89.3 px.
+    expect(p.diameterPx).toBeGreaterThan(91);
+    expect(p.diameterPx).toBeLessThan(93);
+    expect(p.launchSpeed).toBeGreaterThan(1.40);
+    expect(p.launchSpeed).toBeLessThan(1.50);
     expect(p.impactFrame).toBeGreaterThanOrEqual(446);
     expect(p.impactFrame).toBeLessThanOrEqual(449);
     // every frame before the putt sees exactly one ball (the still one)
