@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f5132" />
+  <title>퍼팅 분석기</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <header>
+    <h1>퍼팅 분석기</h1>
+    <p class="sub">1단계 · 영상 프레임과 시각 읽기</p>
+  </header>
+
+  <main>
+    <label class="pick">
+      <input id="file" type="file" accept="video/*,.mov,.mp4,.m4v" />
+      <span>슬로모 영상 고르기</span>
+    </label>
+    <p class="hint">아이폰 기본 카메라의 슬로모(120·240fps) 원본을 고르세요. 분석은 이 휴대폰 안에서만 해요.</p>
+
+    <p id="status" class="status" role="status"></p>
+
+    <section id="result" hidden>
+      <div id="verdict" class="verdict"></div>
+
+      <dl class="info">
+        <div><dt>프레임 수</dt><dd id="i-count"></dd></div>
+        <div><dt>fps</dt><dd id="i-fps"></dd></div>
+        <div><dt>첫 프레임 시각</dt><dd id="i-first"></dd></div>
+        <div><dt>마지막 프레임 시각</dt><dd id="i-last"></dd></div>
+        <div><dt>프레임 간격</dt><dd id="i-interval"></dd></div>
+        <div><dt>코덱 · 크기</dt><dd id="i-codec"></dd></div>
+      </dl>
+
+      <div class="viewer">
+        <canvas id="canvas"></canvas>
+        <div id="frame-label" class="frame-label"></div>
+      </div>
+
+      <div class="controls">
+        <button id="prev" type="button" aria-label="이전 프레임">◀</button>
+        <input id="slider" type="range" min="0" value="0" step="1" aria-label="프레임 선택" />
+        <button id="next" type="button" aria-label="다음 프레임">▶</button>
+      </div>
+
+      <div class="actions">
+        <button id="verify" type="button">모든 프레임 디코딩 검사</button>
+        <button id="csv" type="button" class="secondary">프레임 시각 CSV 저장</button>
+      </div>
+      <p id="verify-result" class="status"></p>
+    </section>
+  </main>
+
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

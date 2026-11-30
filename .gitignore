@@ -1,0 +1,7 @@
+node_modules/
+dist/
+test-videos/
+*.mov
+*.MOV
+*.mp4
+*.MP4

@@ -1,0 +1,162 @@
+// Turns samples into pictures with WebCodecs (Safari 16.4+, Chrome 94+).
+// Seeking decodes the GOP that holds the frame and caches nearby frames.
+import type { VideoTrack } from './demux';
+import { gopRange, syncDecodeIndices } from './timing';
+
+const toUs = (cts: number, timescale: number) => Math.round((cts * 1e6) / timescale);
+
+export async function checkSupport(track: VideoTrack): Promise<{ ok: boolean; reason?: string }> {
+  if (typeof VideoDecoder === 'undefined') {
+    return { ok: false, reason: '이 브라우저는 WebCodecs를 지원하지 않아요. iOS 16.4 이상 Safari나 최신 크롬을 써 주세요.' };
+  }
+  try {
+    const r = await VideoDecoder.isConfigSupported(configOf(track));
+    return r.supported ? { ok: true } : { ok: false, reason: `이 기기는 ${track.codec} 코덱을 디코딩하지 못해요.` };
+  } catch (e) {
+    return { ok: false, reason: String(e) };
+  }
+}
+
+function configOf(track: VideoTrack): VideoDecoderConfig {
+  return {
+    codec: track.codec,
+    codedWidth: track.codedWidth,
+    codedHeight: track.codedHeight,
+    description: track.description,
+    optimizeForLatency: true,
+  };
+}
+
+/** Run a decode of samples [start..end] (decode order); calls onFrame for each output. */
+async function decodeRange(
+  track: VideoTrack,
+  data: Uint8Array,
+  start: number,
+  end: number,
+  onFrame: (frame: VideoFrame) => void | Promise<void>,
+  onProgress?: (fed: number) => void,
+): Promise<void> {
+  let error: unknown = null;
+  const pending: Promise<void>[] = [];
+  const dec = new VideoDecoder({
+    output: (f) => { pending.push(Promise.resolve(onFrame(f))); },
+    error: (e) => { error = e; },
+  });
+  dec.configure(configOf(track));
+  for (let d = start; d <= end; d++) {
+    if (error) break;
+    const s = track.samples[d];
+    dec.decode(new EncodedVideoChunk({
+      type: d === start || s.isSync ? 'key' : 'delta',
+      timestamp: toUs(s.cts, track.timescale),
+      data: data.subarray(s.offset, s.offset + s.size),
+    }));
+    // keep memory bounded on phones
+    while (dec.decodeQueueSize > 16 && !error) await new Promise((r) => setTimeout(r, 1));
+    onProgress?.(d - start + 1);
+  }
+  if (!error) { try { await dec.flush(); } catch (e) { error = e; } }
+  await Promise.all(pending);
+  if (dec.state !== 'closed') dec.close();
+  if (error) throw error instanceof Error ? error : new Error(String(error));
+}
+
+export class FrameSource {
+  private cache = new Map<number, ImageBitmap>(); // presentation index -> picture
+  private usToIndex = new Map<number, number>();
+  private syncs: number[];
+  private busy: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private track: VideoTrack,
+    private data: Uint8Array,
+    private maxWidth = 960,
+    private cacheRadius = 30,
+  ) {
+    track.frames.forEach((f) => this.usToIndex.set(toUs(f.cts, track.timescale), f.index));
+    this.syncs = syncDecodeIndices(track.samples);
+  }
+
+  /** Picture for a presentation-order frame index. */
+  get(index: number): Promise<ImageBitmap> {
+    const run = this.busy.then(() => this.load(index));
+    this.busy = run.catch(() => undefined);
+    return run;
+  }
+
+  private async load(index: number): Promise<ImageBitmap> {
+    const hit = this.cache.get(index);
+    if (hit) return hit;
+    const d = this.track.frames[index].decodeIndex;
+    // Normally the frame's own GOP is enough; open-GOP leading frames need one more GOP back.
+    for (let back = 0; back <= 2; back++) {
+      const [start, end] = gopRange(this.syncs, this.track.samples.length, d, back);
+      await decodeRange(this.track, this.data, start, end, async (frame) => {
+        const i = this.usToIndex.get(frame.timestamp);
+        try {
+          if (i !== undefined && Math.abs(i - index) <= this.cacheRadius && !this.cache.has(i)) {
+            const scale = Math.min(1, this.maxWidth / frame.displayWidth);
+            this.cache.set(i, await createImageBitmap(frame, {
+              resizeWidth: Math.round(frame.displayWidth * scale),
+              resizeHeight: Math.round(frame.displayHeight * scale),
+            }));
+          }
+        } finally {
+          frame.close();
+        }
+      });
+      this.evict(index);
+      const got = this.cache.get(index);
+      if (got) return got;
+    }
+    throw new Error(`프레임 ${index}을(를) 디코딩하지 못했어요.`);
+  }
+
+  private evict(center: number) {
+    for (const [i, bmp] of this.cache) {
+      if (Math.abs(i - center) > this.cacheRadius) { bmp.close(); this.cache.delete(i); }
+    }
+  }
+
+  dispose() {
+    for (const bmp of this.cache.values()) bmp.close();
+    this.cache.clear();
+  }
+}
+
+export interface FullCheck {
+  expected: number;
+  decoded: number;
+  timestampsMatch: boolean;
+  missing: number[];
+  seconds: number;
+}
+
+/** Decode every frame once and confirm each file timestamp comes out of the decoder. */
+export async function verifyAllFrames(
+  track: VideoTrack,
+  data: Uint8Array,
+  onProgress: (done: number, total: number) => void,
+): Promise<FullCheck> {
+  const t0 = performance.now();
+  const expected = new Map<number, number>();
+  track.frames.forEach((f) => expected.set(toUs(f.cts, track.timescale), f.index));
+  const seen = new Set<number>();
+  let decoded = 0;
+  let unknown = 0;
+  const total = track.samples.length;
+  await decodeRange(track, data, 0, total - 1, (frame) => {
+    decoded++;
+    const i = expected.get(frame.timestamp);
+    if (i === undefined) unknown++; else seen.add(i);
+    frame.close();
+  }, (fed) => { if (fed % 10 === 0 || fed === total) onProgress(fed, total); });
+  const missing = track.frames.filter((f) => !seen.has(f.index)).map((f) => f.index);
+  return {
+    expected: total,
+    decoded,
+    timestampsMatch: unknown === 0 && missing.length === 0,
+    missing,
+    seconds: (performance.now() - t0) / 1000,
+  };
+}
