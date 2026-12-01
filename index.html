@@ -15,134 +15,188 @@
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
-  <header>
-    <div class="title-row">
-      <h1 data-i18n="app.title">퍼팅 분석기</h1>
-      <button id="lang" type="button" class="lang" aria-label="Language">EN</button>
+  <header class="bar">
+    <h1 data-i18n="app.title">퍼팅 분석기</h1>
+    <div class="modes" role="group" data-i18n-aria="practice.aria" aria-label="연습">
+      <button type="button" class="mode" data-mode="fixed" data-i18n="mode.fixed">목표 거리</button>
+      <button type="button" class="mode" data-mode="ladder" data-i18n="mode.ladder">사다리</button>
+    </div>
+    <div class="bar-actions">
+      <button id="reset" type="button" class="ghost" data-i18n="practice.reset">리셋</button>
+      <button id="open-settings" type="button" class="ghost icon" data-i18n-aria="settings.title" aria-label="설정">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1c.5.4 1.1.7 1.7 1l.3 2.5h4l.4-2.5c.6-.3 1.2-.6 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+      </button>
     </div>
   </header>
 
-  <main>
-    <section class="practice" data-i18n-aria="practice.aria" aria-label="연습">
-      <div class="modes">
-        <button type="button" class="mode" data-mode="fixed" data-i18n="mode.fixed">목표 거리</button>
-        <button type="button" class="mode" data-mode="random" data-i18n="mode.random">랜덤</button>
-        <button type="button" class="mode" data-mode="ladder" data-i18n="mode.ladder">사다리</button>
-      </div>
-      <div id="fixed-row" class="fixed-row">
-        <label for="fixed-target" data-i18n="practice.fixedLabel">목표 거리 (m)</label>
-        <input id="fixed-target" type="number" step="0.5" min="0.5" max="20" inputmode="decimal" />
-      </div>
+  <main class="app">
+    <section class="left">
       <div class="target-box">
         <span data-i18n="practice.thisTarget">이번 목표</span>
-        <div id="target" class="target"></div>
+        <div class="target-row">
+          <button id="target-minus" type="button" class="step" aria-label="−0.5 m">−</button>
+          <div id="target" class="target"></div>
+          <button id="target-plus" type="button" class="step" aria-label="+0.5 m">+</button>
+        </div>
         <p id="target-note" class="note"></p>
       </div>
-      <div id="last-result" class="last" role="status"></div>
-      <div id="session-summary" class="session-summary"></div>
-      <button id="new-session" type="button" class="secondary" data-i18n="practice.new">새 연습 시작</button>
+
+      <label class="pick">
+        <input id="file" type="file" accept="video/*,.mov,.mp4,.m4v" />
+        <span data-i18n="pick.button">영상 고르기</span>
+      </label>
+      <div id="progress" class="progress" hidden><div></div></div>
+      <p id="status" class="status" role="status"></p>
+      <div id="verdict" class="verdict warn" hidden></div>
     </section>
 
-    <div class="green-setting">
-      <label for="stimp" data-i18n="green.label">그린 스피드 (스팀프)</label>
-      <div class="row">
-        <input id="stimp" type="number" step="0.1" min="4" max="16" inputmode="decimal" />
-        <select id="stimp-unit" data-i18n-aria="green.unit" aria-label="단위">
-          <option value="ft">ft</option>
-          <option value="m">m</option>
-        </select>
+    <section class="right" id="right">
+      <p id="placeholder" class="placeholder" data-i18n="right.placeholder">영상을 고르면 여기에 결과가 나와요</p>
+
+      <div id="analysed" hidden>
+        <div class="result-row">
+          <div class="player">
+            <div class="viewer">
+              <canvas id="canvas"></canvas>
+            </div>
+            <div class="controls">
+              <button id="play" type="button" class="ctl" data-i18n-aria="player.play" aria-label="재생">
+                <svg id="ico-play" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M7 4.5v15l12-7.5z"/></svg>
+                <svg id="ico-pause" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" hidden><path fill="currentColor" d="M6 4.5h4v15H6zm8 0h4v15h-4z"/></svg>
+              </button>
+              <button id="prev" type="button" class="ctl" data-i18n-aria="player.prev" aria-label="이전 프레임">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M15.5 5 8.5 12l7 7z"/></svg>
+              </button>
+              <button id="next" type="button" class="ctl" data-i18n-aria="player.next" aria-label="다음 프레임">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="m8.5 5 7 7-7 7z"/></svg>
+              </button>
+              <input id="slider" type="range" min="0" value="0" step="1" data-i18n-aria="player.slider" aria-label="프레임" />
+              <span id="frame-label" class="frame-label"></span>
+            </div>
+          </div>
+
+          <div id="result" class="result"></div>
+        </div>
+
+        <div id="session-summary" class="session-summary"></div>
+
+        <section class="history" aria-labelledby="hist-h">
+          <h2 id="hist-h" data-i18n="hist.title">기록·통계</h2>
+          <div id="hist-body">
+            <div id="hist-tiles" class="tiles"></div>
+            <div class="hist-grid">
+              <div>
+                <h3 data-i18n="hist.byDay">날짜별 성공률 (목표 ±10%)</h3>
+                <div id="hist-chart"></div>
+                <details><summary data-i18n="hist.asTable">표로 보기</summary><div id="hist-days"></div></details>
+              </div>
+              <div>
+                <h3 data-i18n="hist.byTarget">거리별</h3>
+                <div id="hist-targets"></div>
+              </div>
+            </div>
+          </div>
+          <p id="hist-empty" class="hint" hidden></p>
+        </section>
       </div>
-    </div>
+    </section>
+  </main>
 
-    <label class="pick">
-      <input id="file" type="file" accept="video/*,.mov,.mp4,.m4v" />
-      <span data-i18n="pick.button">슬로모 영상 고르기 (바로 분석)</span>
-    </label>
-    <p class="hint" data-i18n="pick.hint">아이폰 기본 카메라의 슬로모(120·240fps) 원본을 고르세요. 카메라 격자로 수평을 맞추고, 공을 매트의 흰 줄 위에 두지 마세요. 분석은 이 휴대폰 안에서만 해요.</p>
+  <dialog id="settings" class="settings">
+    <div class="sheet">
+      <header class="sheet-bar">
+        <h2 data-i18n="settings.title">설정</h2>
+        <button id="close-settings" type="button" class="ghost" data-i18n="settings.close">닫기</button>
+      </header>
 
-    <p id="status" class="status" role="status"></p>
-    <div id="verdict" class="verdict" hidden></div>
+      <section class="set-group">
+        <label for="stimp" data-i18n="green.label">그린 스피드 (스팀프)</label>
+        <div class="row">
+          <input id="stimp" type="number" step="0.1" min="4" max="16" inputmode="decimal" />
+          <select id="stimp-unit" data-i18n-aria="green.unit" aria-label="단위">
+            <option value="ft">ft</option>
+            <option value="m">m</option>
+          </select>
+        </div>
+        <p class="hint" data-i18n="green.hint">그린 거리 = 스팀프 × (구르기 시작 속도 ÷ 1.83)². 평평한 그린 기준이에요.</p>
+      </section>
 
-    <div class="speed">
-      <p id="analyze-status" class="status"></p>
-      <div id="putts"></div>
-      <button id="analyze" type="button" class="secondary small" disabled data-i18n="pick.reanalyze">다시 분석</button>
-    </div>
+      <section class="set-group">
+        <label for="lang-select" data-i18n="settings.lang">언어</label>
+        <select id="lang-select">
+          <option value="ko">한국어</option>
+          <option value="en">English</option>
+        </select>
+      </section>
 
-    <section class="history" aria-labelledby="hist-h">
-      <h2 id="hist-h" data-i18n="hist.title">기록·통계</h2>
-      <p id="hist-empty" class="hint" data-i18n="hist.empty">아직 기록이 없어요. 연습한 퍼트가 이 휴대폰 안에 저장돼요.</p>
-      <div id="hist-body" hidden>
-        <div id="hist-tiles" class="tiles"></div>
-        <h3 data-i18n="hist.byDay">날짜별 성공률 (목표 ±10%)</h3>
-        <div id="hist-chart"></div>
-        <details><summary data-i18n="hist.asTable">표로 보기</summary><div id="hist-days"></div></details>
-        <h3 data-i18n="hist.byTarget">거리별</h3>
-        <div id="hist-targets"></div>
+      <section class="set-group">
+        <h3 data-i18n="settings.guide">촬영 안내</h3>
+        <ul class="guide">
+          <li data-i18n="guide.1">아이폰 기본 카메라의 슬로모(120fps) 원본을 써요. 240fps보다 120fps가 형광등에서 안정적이에요.</li>
+          <li data-i18n="guide.2">삼각대로 바닥에서 100 cm 위에서 바로 아래를 보게 두고, 카메라 격자(설정 → 카메라)의 십자 표시로 수평을 맞춰요.</li>
+          <li data-i18n="guide.3">설정 → 카메라 → 설정 보존 → 카메라 모드를 켜면 카메라가 늘 슬로모로 열려요.</li>
+          <li data-i18n="guide.4">공을 매트의 흰 줄 위에 두지 말고, 공이 굴러가는 처음 30 cm가 화면에 들어오게 해요.</li>
+          <li data-i18n="guide.5">영상 하나에 퍼트 하나. 분석은 이 휴대폰 안에서만 해요.</li>
+        </ul>
+      </section>
+
+      <section class="set-group">
+        <h3 data-i18n="settings.records">기록</h3>
         <div class="actions">
           <button id="hist-csv" type="button" class="secondary" data-i18n="hist.csv">기록 CSV 저장</button>
           <button id="hist-clear" type="button" class="secondary danger" data-i18n="hist.clear">모든 기록 지우기</button>
         </div>
-      </div>
-    </section>
-
-    <details class="devtools">
-      <summary data-i18n="dev.title">개발자 도구</summary>
-      <p class="hint" data-i18n="dev.note">개발과 정확도 확인용이에요. 연습할 때는 쓰지 않아도 돼요.</p>
-
-      <section id="result" hidden>
-        <dl class="info">
-          <div><dt>프레임 수</dt><dd id="i-count"></dd></div>
-          <div><dt>fps</dt><dd id="i-fps"></dd></div>
-          <div><dt>첫 프레임 시각</dt><dd id="i-first"></dd></div>
-          <div><dt>마지막 프레임 시각</dt><dd id="i-last"></dd></div>
-          <div><dt>프레임 간격</dt><dd id="i-interval"></dd></div>
-          <div><dt>코덱 · 크기</dt><dd id="i-codec"></dd></div>
-        </dl>
-
-        <div class="viewer">
-          <canvas id="canvas"></canvas>
-          <div id="frame-label" class="frame-label"></div>
-        </div>
-
-        <div class="controls">
-          <button id="prev" type="button" aria-label="이전 프레임">◀</button>
-          <input id="slider" type="range" min="0" value="0" step="1" aria-label="프레임 선택" />
-          <button id="next" type="button" aria-label="다음 프레임">▶</button>
-        </div>
-
-        <div class="actions">
-          <button id="verify" type="button" class="secondary">모든 프레임 디코딩 검사</button>
-          <button id="csv" type="button" class="secondary">프레임별 시각·공 위치 CSV 저장</button>
-        </div>
-        <p id="verify-result" class="status"></p>
       </section>
 
-      <section class="camtest">
-        <h2>카메라 fps 시험</h2>
-        <p class="hint">이 브라우저의 실시간 카메라가 실제로 몇 fps를 주는지 확인해요. 뒤 카메라를 써요. 카메라 허락을 묻으면 허용해 주세요. 약 30초 걸려요.</p>
-        <button id="camtest" type="button" class="secondary">카메라 fps 시험 시작</button>
-        <video id="camtest-video" muted playsinline class="camtest-video"></video>
-        <div id="camtest-out"></div>
-      </section>
+      <details class="devtools set-group">
+        <summary data-i18n="dev.title">개발자 도구</summary>
+        <p class="hint" data-i18n="dev.note">개발과 정확도 확인용이에요. 연습할 때는 쓰지 않아도 돼요.</p>
 
-      <section class="batch">
-        <h2>정확도 확인 (테스트 영상 여러 개)</h2>
-        <p class="hint">테스트 영상을 한꺼번에 고르면 공 감지율, 오감지, 볼 스피드 오차(화면 속 줄자 기준), 반복 측정을 자동으로 판정해요. 영상마다 퍼트는 하나씩 있어야 해요.</p>
-        <label class="field">카메라 높이 (cm, 바닥에서 렌즈까지)
-          <input id="cam-h" type="number" value="107.5" step="0.5" min="20" max="500" inputmode="decimal" />
-        </label>
-        <label class="pick">
-          <input id="batch-files" type="file" accept="video/*,.mov,.mp4,.m4v" multiple />
-          <span>테스트 영상 여러 개 고르기</span>
-        </label>
-        <p id="batch-status" class="status" role="status"></p>
-        <div id="batch-verdict"></div>
-        <div class="table-wrap"><table id="batch-table"></table></div>
-        <button id="batch-csv" type="button" class="secondary" hidden>결과 CSV 저장</button>
-      </section>
-    </details>
-  </main>
+        <section id="devinfo" hidden>
+          <dl class="info">
+            <div><dt>프레임 수</dt><dd id="i-count"></dd></div>
+            <div><dt>fps</dt><dd id="i-fps"></dd></div>
+            <div><dt>첫 프레임 시각</dt><dd id="i-first"></dd></div>
+            <div><dt>마지막 프레임 시각</dt><dd id="i-last"></dd></div>
+            <div><dt>프레임 간격</dt><dd id="i-interval"></dd></div>
+            <div><dt>코덱 · 크기</dt><dd id="i-codec"></dd></div>
+          </dl>
+          <div class="actions">
+            <button id="analyze" type="button" class="secondary" disabled>다시 분석</button>
+            <button id="verify" type="button" class="secondary">모든 프레임 디코딩 검사</button>
+            <button id="csv" type="button" class="secondary">프레임별 시각·공 위치 CSV 저장</button>
+          </div>
+          <p id="verify-result" class="status"></p>
+          <p id="analyze-status" class="status"></p>
+          <div id="diag"></div>
+        </section>
+
+        <section class="camtest">
+          <h3>카메라 fps 시험</h3>
+          <p class="hint">이 브라우저의 실시간 카메라가 실제로 몇 fps를 주는지 확인해요. 뒤 카메라를 써요. 약 30초 걸려요.</p>
+          <button id="camtest" type="button" class="secondary">카메라 fps 시험 시작</button>
+          <video id="camtest-video" muted playsinline class="camtest-video"></video>
+          <div id="camtest-out"></div>
+        </section>
+
+        <section class="batch">
+          <h3>정확도 확인 (테스트 영상 여러 개)</h3>
+          <p class="hint">테스트 영상을 한꺼번에 고르면 공 감지율, 오감지, 볼 스피드 오차(화면 속 줄자 기준), 반복 측정을 자동으로 판정해요. 영상마다 퍼트는 하나씩 있어야 해요.</p>
+          <label class="field">카메라 높이 (cm, 바닥에서 렌즈까지)
+            <input id="cam-h" type="number" value="100" step="0.5" min="20" max="500" inputmode="decimal" />
+          </label>
+          <label class="pick small">
+            <input id="batch-files" type="file" accept="video/*,.mov,.mp4,.m4v" multiple />
+            <span>테스트 영상 여러 개 고르기</span>
+          </label>
+          <p id="batch-status" class="status" role="status"></p>
+          <div id="batch-verdict"></div>
+          <div class="table-wrap"><table id="batch-table"></table></div>
+          <button id="batch-csv" type="button" class="secondary" hidden>결과 CSV 저장</button>
+        </section>
+      </details>
+    </div>
+  </dialog>
 
   <script type="module" src="./src/main.ts"></script>
 </body>

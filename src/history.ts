@@ -37,7 +37,7 @@ export function setupHistory(): History {
     records = await allPutts();
     empty.hidden = records.length > 0;
     body.hidden = records.length === 0;
-    if (memoryOnly()) empty.textContent = t('practice.memoryOnly');
+    empty.textContent = memoryOnly() ? t('practice.memoryOnly') : t('hist.empty');
     if (!records.length) return;
 
     const all = groupStats(records);

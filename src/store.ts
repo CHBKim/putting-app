@@ -52,3 +52,16 @@ export async function clearPutts(): Promise<void> {
   if (memory) { memory = []; return; }
   await tx('readwrite', (s) => s.clear());
 }
+
+/** Delete the putts of one practice (the reset button). */
+export async function deleteSession(sessionId: string): Promise<void> {
+  if (memory) { memory = memory.filter((r) => r.sessionId !== sessionId); return; }
+  const db = await open();
+  await new Promise<void>((resolve, reject) => {
+    const t = db.transaction(STORE, 'readwrite');
+    const req = t.objectStore(STORE).index('session').openCursor(IDBKeyRange.only(sessionId));
+    req.onsuccess = () => { const c = req.result; if (c) { c.delete(); c.continue(); } };
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+  });
+}

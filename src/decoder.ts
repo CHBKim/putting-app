@@ -39,6 +39,7 @@ async function decodeRange(
   end: number,
   onFrame: (frame: VideoFrame) => void | Promise<void>,
   onProgress?: (fed: number) => void,
+  shouldStop?: () => boolean,
 ): Promise<void> {
   let error: unknown = null;
   let chain: Promise<void> = Promise.resolve();
@@ -55,7 +56,7 @@ async function decodeRange(
   });
   dec.configure(configOf(track));
   for (let d = start; d <= end; d++) {
-    if (error) break;
+    if (error || shouldStop?.()) break;
     const s = track.samples[d];
     dec.decode(new EncodedVideoChunk({
       type: d === start || s.isSync ? 'key' : 'delta',
@@ -193,4 +194,44 @@ export async function forEachFrame(
   });
   // let the last progress paint
   await new Promise((r) => setTimeout(r, 0));
+}
+
+/**
+ * Play frames [from..to] (presentation order) in order: decodes from the
+ * keyframe before `from`, hands each picture to `onPicture` as it is decoded.
+ * `onPicture` may wait (e.g. to pace playback); decoding waits with it.
+ * Stops early when `shouldStop()` returns true.
+ */
+export async function playRange(
+  track: VideoTrack,
+  data: Uint8Array,
+  from: number,
+  to: number,
+  onPicture: (bmp: ImageBitmap, index: number) => Promise<void>,
+  shouldStop: () => boolean,
+  maxWidth = 960,
+): Promise<void> {
+  const usToIndex = new Map<number, number>();
+  track.frames.forEach((f) => usToIndex.set(toUs(f.cts, track.timescale), f.index));
+  const syncs = syncDecodeIndices(track.samples);
+  // decode order range covering the presentation range
+  const dFrom = Math.min(...track.frames.slice(from, to + 1).map((f) => f.decodeIndex));
+  const dTo = Math.max(...track.frames.slice(from, to + 1).map((f) => f.decodeIndex));
+  let k = syncs[0] ?? 0;
+  for (const sIdx of syncs) if (sIdx <= dFrom) k = sIdx;
+  await decodeRange(track, data, k, Math.min(track.samples.length - 1, dTo + 4), async (frame) => {
+    try {
+      const i = usToIndex.get(frame.timestamp);
+      if (i === undefined || i < from || i > to || shouldStop()) return;
+      const scale = Math.min(1, maxWidth / frame.displayWidth);
+      const bmp = await createImageBitmap(frame, {
+        resizeWidth: Math.round(frame.displayWidth * scale),
+        resizeHeight: Math.round(frame.displayHeight * scale),
+      });
+      frame.close();
+      await onPicture(bmp, i);
+    } finally {
+      try { frame.close(); } catch { /* already closed */ }
+    }
+  }, undefined, shouldStop);
 }

@@ -1,8 +1,9 @@
-// Step 4-2 page section: practice modes, current target, result of the last putt.
+// Practice: target-distance and ladder modes, the current target, reset.
+// Results are shown by the right-hand panel (main.ts); this keeps the session.
 import type { GreenSettings } from './green';
 import { puttGreenDistance, rollingSpeed, stimpMeters } from './green';
 import type { PuttRecord } from './stats';
-import { addPutt, allPutts, memoryOnly } from './store';
+import { addPutt, allPutts, deleteSession, memoryOnly } from './store';
 import { t } from './i18n';
 import type { Putt } from './track';
 import {
@@ -29,7 +30,7 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 function loadConfig(): TrainingConfig {
   try {
     const o = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-    const mode: Mode = o.mode === 'random' || o.mode === 'ladder' ? o.mode : 'fixed';
+    const mode: Mode = o.mode === 'ladder' ? 'ladder' : 'fixed'; // random mode was removed from the app
     const fixed = Number(o.fixedTarget);
     return { ...DEFAULT_TRAINING, mode, fixedTarget: fixed > 0.2 && fixed < 30 ? fixed : DEFAULT_TRAINING.fixedTarget };
   } catch { return { ...DEFAULT_TRAINING }; }
@@ -39,30 +40,32 @@ function saveConfig(c: TrainingConfig) {
   try { localStorage.setItem(KEY, JSON.stringify({ mode: c.mode, fixedTarget: c.fixedTarget })); } catch { /* private mode */ }
 }
 
-const m = (x: number) => `${x.toFixed(x < 10 ? 1 : 0)} m`;
-const pct = (f: number) => `${f >= 0 ? '+' : '−'}${Math.abs(f * 100).toFixed(0)}%`;
-const cm = (x: number) => (Math.abs(x) < 1 ? `${Math.round(Math.abs(x) * 100)} cm` : `${Math.abs(x).toFixed(2)} m`);
+export const fmtM = (x: number) => `${x.toFixed(x < 10 ? 1 : 0)} m`;
+export const fmtPct = (f: number) => `${f >= 0 ? '+' : '−'}${Math.abs(f * 100).toFixed(0)}%`;
+export const fmtCm = (x: number) => (Math.abs(x) < 1 ? `${Math.round(Math.abs(x) * 100)} cm` : `${Math.abs(x).toFixed(2)} m`);
+
+export type PracticeOutcome =
+  | { kind: 'recorded'; attempt: Attempt; distance: number; multi: number }
+  | { kind: 'already'; distance: number }
+  | { kind: 'none' };
 
 export interface Practice {
   /** Call after a video is analysed. Records only once per video. */
-  onAnalysis(putts: Putt[], video: string): void;
+  onAnalysis(putts: Putt[], video: string): PracticeOutcome;
 }
 
-export function setupPractice(getGreen: () => GreenSettings, onRecorded: () => void): Practice {
+export function setupPractice(getGreen: () => GreenSettings, onChanged: () => void): Practice {
   const modeBtns = [...document.querySelectorAll<HTMLButtonElement>('.mode')];
-  const fixedRow = $('fixed-row');
-  const fixedIn = $<HTMLInputElement>('fixed-target');
   const targetEl = $('target');
   const noteEl = $('target-note');
-  const lastEl = $('last-result');
+  const minus = $<HTMLButtonElement>('target-minus');
+  const plus = $<HTMLButtonElement>('target-plus');
   const sumEl = $('session-summary');
-  const newBtn = $<HTMLButtonElement>('new-session');
+  const resetBtn = $<HTMLButtonElement>('reset');
 
   let session: Session = newSession(loadConfig());
   let sessionId = newId();
-  // videos already counted in this practice (picking one again must not count twice)
-  const recorded = new Set<string>();
-  fixedIn.value = String(session.config.fixedTarget);
+  const recorded = new Set<string>(); // videos already counted in this practice
 
   function saveSession() {
     try {
@@ -71,11 +74,10 @@ export function setupPractice(getGreen: () => GreenSettings, onRecorded: () => v
     } catch { /* private mode */ }
   }
 
-  // continue the last practice after a reload (same target, ladder step, putts)
   const saved = loadSaved();
   if (saved) {
     sessionId = saved.id;
-    session.target = saved.target;
+    session.target = session.config.mode === 'fixed' ? session.config.fixedTarget : saved.target;
     session.ladder = saved.ladder;
     void allPutts().then((rs) => {
       const mine = rs.filter((r) => r.sessionId === saved.id);
@@ -88,15 +90,13 @@ export function setupPractice(getGreen: () => GreenSettings, onRecorded: () => v
   function render() {
     const c = session.config;
     modeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === c.mode)));
-    fixedRow.hidden = c.mode !== 'fixed';
-    targetEl.textContent = m(session.target);
-    if (c.mode === 'ladder') {
-      noteEl.textContent = session.ladder.justCompleted
-        ? t('practice.ladderDone', { start: m(c.ladder.start) })
-        : t('practice.noteLadder', { rung: m(session.ladder.rung), n: session.ladder.successes, k: c.ladder.successesToAdvance, step: m(c.ladder.step), max: m(c.ladder.max) });
-    } else if (c.mode === 'random') {
-      noteEl.textContent = t('practice.noteRandom', { min: m(c.random.min), max: m(c.random.max) });
-    } else noteEl.textContent = t('practice.noteFixed');
+    minus.hidden = plus.hidden = c.mode !== 'fixed';
+    targetEl.innerHTML = `${session.target.toFixed(1)}<small>m</small>`;
+    noteEl.textContent = c.mode === 'ladder'
+      ? (session.ladder.justCompleted
+        ? t('practice.ladderDone', { start: fmtM(c.ladder.start) })
+        : t('practice.noteLadder', { rung: fmtM(session.ladder.rung), n: session.ladder.successes, k: c.ladder.successesToAdvance, step: fmtM(c.ladder.step), max: fmtM(c.ladder.max) }))
+      : t('practice.noteFixed');
     renderSummary();
   }
 
@@ -104,85 +104,69 @@ export function setupPractice(getGreen: () => GreenSettings, onRecorded: () => v
     const s = summarize(session.attempts);
     if (!s.count) { sumEl.replaceChildren(); return; }
     const trend = Math.abs(s.meanError) < 0.005 ? t('practice.trendZero')
-      : t(s.meanError < 0 ? 'practice.trendShort' : 'practice.trendLong', { x: cm(s.meanError) });
-    const rows = session.attempts.slice(-8).reverse().map((a) =>
-      `<tr class="${a.outcome}"><td>${m(a.target)}</td><td>${a.actual.toFixed(2)} m</td><td>${a.error >= 0 ? '+' : '−'}${cm(a.error)}</td><td>${label(a)}</td></tr>`).join('');
-    sumEl.innerHTML = `
-      <p>${t('practice.summary', { n: s.count, s: s.successes, p: Math.round((100 * s.successes) / s.count), trend })}</p>
-      <div class="table-wrap"><table><thead><tr><th>${t('practice.colTarget')}</th><th>${t('practice.colResult')}</th><th>${t('practice.colError')}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      : t(s.meanError < 0 ? 'practice.trendShort' : 'practice.trendLong', { x: fmtCm(s.meanError) });
+    const chips = session.attempts.slice(-12).map((a) =>
+      `<span class="chip ${a.outcome}" title="${fmtM(a.target)} → ${a.actual.toFixed(2)} m">${a.error >= 0 ? '+' : '−'}${fmtCm(a.error)}</span>`).join('');
+    sumEl.innerHTML = `<p>${t('practice.summary', { n: s.count, s: s.successes, p: Math.round((100 * s.successes) / s.count), trend })}</p>
+      <div class="chips">${chips}</div>
       ${memoryOnly() ? `<p class="hint">${t('practice.memoryOnly')}</p>` : ''}`;
   }
 
-  function label(a: Attempt) {
-    return t(`outcome.${a.outcome}` as const);
-  }
-
   function setMode(mode: Mode) {
+    if (mode === session.config.mode) return;
     const c = { ...session.config, mode };
     saveConfig(c);
-    // keep this practice's attempts; restart only the target sequence
-    const attempts = session.attempts;
+    const attempts = session.attempts; // keep this practice's putts; restart the target sequence
     session = newSession(c);
     session.attempts = attempts;
-    lastEl.replaceChildren();
+    saveSession();
+    render();
+  }
+
+  function stepTarget(d: number) {
+    const v = Math.min(20, Math.max(0.5, Math.round((session.config.fixedTarget + d) * 2) / 2));
+    session.config = { ...session.config, fixedTarget: v };
+    session.target = v;
+    saveConfig(session.config);
     saveSession();
     render();
   }
 
   modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode as Mode)));
-  fixedIn.addEventListener('input', () => {
-    const v = Number(fixedIn.value);
-    if (!(v >= 0.5 && v <= 20)) return;
-    session.config = { ...session.config, fixedTarget: v };
-    saveConfig(session.config);
-    if (session.config.mode === 'fixed') session.target = v;
-    saveSession();
-    render();
-  });
-  newBtn.addEventListener('click', () => {
+  minus.addEventListener('click', () => stepTarget(-0.5));
+  plus.addEventListener('click', () => stepTarget(0.5));
+  resetBtn.addEventListener('click', async () => {
+    if (!confirm(t('practice.resetConfirm'))) return;
+    await deleteSession(sessionId).catch(() => undefined);
     session = newSession(session.config);
     sessionId = newId();
     recorded.clear();
-    lastEl.replaceChildren();
     saveSession();
     render();
+    onChanged();
   });
 
   render();
 
   return {
     onAnalysis(putts, video) {
-      if (recorded.has(video)) {
-        lastEl.className = 'last warn';
-        lastEl.textContent = t('practice.already');
-        return;
-      }
-      if (!putts.length) {
-        lastEl.className = 'last warn';
-        lastEl.textContent = t('practice.noPutt');
-        return;
-      }
-      recorded.add(video);
+      if (!putts.length) return { kind: 'none' };
       const green = getGreen();
       const p = putts[0];
-      const dist = puttGreenDistance(p, green);
-      const a = record(session, dist, Math.random, video);
+      const distance = puttGreenDistance(p, green);
+      if (recorded.has(video)) return { kind: 'already', distance };
+      recorded.add(video);
+      const attempt = record(session, distance, Math.random, video);
       const roll = rollingSpeed(p);
       const rec: PuttRecord = {
-        ...a, sessionId, launchSpeed: p.launchSpeed, rollSpeed: roll.speed, rollMeasured: roll.measured,
+        ...attempt, sessionId, launchSpeed: p.launchSpeed, rollSpeed: roll.speed, rollMeasured: roll.measured,
         stimpM: stimpMeters(green), stimpValue: green.stimp, stimpUnit: green.unit, diameterPx: p.diameterPx,
       };
       session.attempts[session.attempts.length - 1] = rec;
       saveSession();
-      void addPutt(rec).then(onRecorded);
-      const head = t('practice.head', { t: m(a.target), d: `${dist.toFixed(2)} m` });
-      const verdict = a.outcome === 'success'
-        ? t('practice.success', { e: `${a.error >= 0 ? '+' : '−'}${cm(a.error)}`, p: pct(a.errorFrac) })
-        : t('practice.miss', { e: cm(a.error), dir: t(`outcome.${a.outcome}` as const), p: pct(a.errorFrac) });
-      lastEl.className = `last ${a.outcome === 'success' ? 'ok' : a.outcome === 'short' ? 'warn' : 'err'}`;
-      lastEl.innerHTML = `${head}<br>${verdict}` +
-        (putts.length > 1 ? `<br><small>${t('practice.multi', { n: putts.length })}</small>` : '');
       render();
+      void addPutt(rec).then(onChanged);
+      return { kind: 'recorded', attempt, distance, multi: putts.length };
     },
   };
 }
