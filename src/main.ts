@@ -62,6 +62,15 @@ function onGreenChange() {
 }
 stimpIn.addEventListener('input', onGreenChange);
 unitIn.addEventListener('change', onGreenChange);
+// mat correction factor k (the 2nd-phase automatic calibration will set this later)
+const kIn = $<HTMLInputElement>('kfactor');
+kIn.value = green.k.toFixed(2);
+function setK(k: number) {
+  green = { ...green, k };
+  try { localStorage.setItem(GREEN_KEY, JSON.stringify(green)); } catch { /* private mode */ }
+}
+kIn.addEventListener('input', () => { const v = Number(kIn.value); if (v >= 0.5 && v <= 2) setK(v); });
+$('k-reset').addEventListener('click', () => { kIn.value = '1.00'; setK(1); });
 
 const historyView = setupHistory();
 const practice = setupPractice(() => green, () => void historyView.refresh());
@@ -227,7 +236,7 @@ function renderResult(a: Analysis, o: PracticeOutcome) {
   const rows: [string, string][] = [
     [t('card.launch'), `${fmt(p.launchSpeed)} m/s`],
     [`${t('card.roll')} ${roll.measured ? t('card.measured') : t('card.computed')}`, `${fmt(roll.speed)} m/s`],
-    [t('card.stimp', { s: '' }).trim(), `${green.stimp} ${green.unit}`],
+    [t('card.stimp', { s: '' }).trim(), `${green.stimp} ${green.unit}${green.k !== 1 ? ` · k ${green.k.toFixed(2)}` : ''}`],
     [t('card.rollStart'), p.rollSpeed !== undefined ? t('card.rollStartAfter', { ms: fmt(p.rollStartTime! * 1000, 0) }) : t('card.rollOffscreen')],
     [t('card.method'), p.launchMethod === 'two-phase' ? t('card.methodTwo') : t('card.methodQuad')],
     [t('card.skidDecel'), `${fmt(p.skidDecel ?? p.deceleration)} m/s²`],

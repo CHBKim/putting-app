@@ -129,6 +129,15 @@
       </section>
 
       <section class="set-group">
+        <label for="kfactor" data-i18n="green.kLabel">보정 계수 (k)</label>
+        <div class="row">
+          <input id="kfactor" type="number" step="0.01" min="0.5" max="2" inputmode="decimal" />
+          <button id="k-reset" type="button" class="secondary" data-i18n="green.kReset">1로</button>
+        </div>
+        <p class="hint" data-i18n="green.kHint">그린 거리에 곱하는 값이에요. 실제 그린에서 앱보다 10% 더 굴러가면 1.10, 10% 덜 굴러가면 0.90으로 바꿔요. 기본값은 1이에요.</p>
+      </section>
+
+      <section class="set-group">
         <label for="lang-select" data-i18n="settings.lang">언어</label>
         <select id="lang-select">
           <option value="ko">한국어</option>
