@@ -52,14 +52,15 @@ export type PracticeOutcome =
 export interface Practice {
   /** Call after a video is analysed. Records only once per video. */
   onAnalysis(putts: Putt[], video: string): PracticeOutcome;
+  /** Start (or continue) practising in a mode; fixed mode takes its target distance. */
+  start(mode: Mode, fixedTarget?: number): void;
+  mode(): Mode;
+  target(): number;
+  fixedTarget(): number;
 }
 
 export function setupPractice(getGreen: () => GreenSettings, onChanged: () => void): Practice {
-  const modeBtns = [...document.querySelectorAll<HTMLButtonElement>('.mode')];
-  const targetEl = $('target');
-  const noteEl = $('target-note');
-  const minus = $<HTMLButtonElement>('target-minus');
-  const plus = $<HTMLButtonElement>('target-plus');
+  const ladderInfo = $('ladder-info');
   const sumEl = $('session-summary');
   const resetBtn = $<HTMLButtonElement>('reset');
 
@@ -89,14 +90,10 @@ export function setupPractice(getGreen: () => GreenSettings, onChanged: () => vo
 
   function render() {
     const c = session.config;
-    modeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === c.mode)));
-    minus.hidden = plus.hidden = c.mode !== 'fixed';
-    targetEl.innerHTML = `${session.target.toFixed(1)}<small>m</small>`;
-    noteEl.textContent = c.mode === 'ladder'
-      ? (session.ladder.justCompleted
-        ? t('practice.ladderDone', { start: fmtM(c.ladder.start) })
-        : t('practice.noteLadder', { rung: fmtM(session.ladder.rung), n: session.ladder.successes, k: c.ladder.successesToAdvance, step: fmtM(c.ladder.step), max: fmtM(c.ladder.max) }))
-      : t('practice.noteFixed');
+    // the ladder card on the home screen shows where the ladder stands
+    const rung = c.mode === 'ladder' ? session.ladder.rung : c.ladder.start;
+    const made = c.mode === 'ladder' ? session.ladder.successes : 0;
+    ladderInfo.textContent = t('home.ladderInfo', { rung: fmtM(rung), n: made, k: c.ladder.successesToAdvance });
     renderSummary();
   }
 
@@ -112,29 +109,22 @@ export function setupPractice(getGreen: () => GreenSettings, onChanged: () => vo
       ${memoryOnly() ? `<p class="hint">${t('practice.memoryOnly')}</p>` : ''}`;
   }
 
-  function setMode(mode: Mode) {
-    if (mode === session.config.mode) return;
-    const c = { ...session.config, mode };
+  function start(mode: Mode, fixedTarget?: number) {
+    let c = { ...session.config, mode };
+    if (fixedTarget !== undefined) c = { ...c, fixedTarget: Math.min(20, Math.max(0.5, fixedTarget)) };
     saveConfig(c);
-    const attempts = session.attempts; // keep this practice's putts; restart the target sequence
-    session = newSession(c);
-    session.attempts = attempts;
+    if (mode !== session.config.mode) {
+      const attempts = session.attempts; // keep this practice's putts; restart the target sequence
+      const ladder = session.ladder;
+      session = newSession(c);
+      session.attempts = attempts;
+      if (mode === 'ladder') session.ladder = ladder.rung ? ladder : session.ladder;
+    } else session.config = c;
+    session.target = mode === 'fixed' ? c.fixedTarget : session.ladder.rung;
     saveSession();
     render();
   }
 
-  function stepTarget(d: number) {
-    const v = Math.min(20, Math.max(0.5, Math.round((session.config.fixedTarget + d) * 2) / 2));
-    session.config = { ...session.config, fixedTarget: v };
-    session.target = v;
-    saveConfig(session.config);
-    saveSession();
-    render();
-  }
-
-  modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode as Mode)));
-  minus.addEventListener('click', () => stepTarget(-0.5));
-  plus.addEventListener('click', () => stepTarget(0.5));
   resetBtn.addEventListener('click', async () => {
     if (!confirm(t('practice.resetConfirm'))) return;
     await deleteSession(sessionId).catch(() => undefined);
@@ -149,6 +139,10 @@ export function setupPractice(getGreen: () => GreenSettings, onChanged: () => vo
   render();
 
   return {
+    start,
+    mode: () => session.config.mode,
+    target: () => session.target,
+    fixedTarget: () => session.config.fixedTarget,
     onAnalysis(putts, video) {
       if (!putts.length) return { kind: 'none' };
       const green = getGreen();

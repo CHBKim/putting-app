@@ -8,6 +8,7 @@ import { setupHistory } from './history';
 import { setupCamTest } from './camtest';
 import { parseGreenSettings, rollingSpeed, stimpMeters, type GreenSettings } from './green';
 import { applyStatic, lang, setLang, t } from './i18n';
+import type { Mode } from './training';
 
 applyStatic();
 
@@ -17,9 +18,9 @@ const status = $('status');
 const progress = $('progress');
 const progressBar = progress.firstElementChild as HTMLElement;
 const verdict = $('verdict');
-const placeholder = $('placeholder');
-const analysed = $('analysed');
-const resultBox = $('result');
+const summaryBox = $('summary');
+const detailsBox = $('result-details');
+const viewScreen = $('view');
 const canvas = $<HTMLCanvasElement>('canvas');
 const ctx = canvas.getContext('2d')!;
 const slider = $<HTMLInputElement>('slider');
@@ -65,6 +66,44 @@ unitIn.addEventListener('change', onGreenChange);
 const historyView = setupHistory();
 const practice = setupPractice(() => green, () => void historyView.refresh());
 
+// ---------- screens: home → (target setting) → album → analysis ----------
+type Screen = 'home' | 'setup' | 'view';
+const screens: Record<Screen, HTMLElement> = { home: $('home'), setup: $('setup'), view: viewScreen };
+const backBtn = $<HTMLButtonElement>('back');
+const barTitle = $('bar-title');
+function showScreen(s: Screen) {
+  stopPlayback();
+  (Object.keys(screens) as Screen[]).forEach((k) => (screens[k].hidden = k !== s));
+  backBtn.hidden = s === 'home';
+  barTitle.textContent = s === 'home' ? t('app.title') : s === 'setup' ? t('setup.title')
+    : t(practice.mode() === 'ladder' ? 'view.titleLadder' : 'view.titleFixed');
+  document.body.dataset.screen = s;
+}
+backBtn.addEventListener('click', () => showScreen('home'));
+
+// the album opens only straight from a tap, so every caller is a click handler
+function openAlbum(mode: Mode, fixedTarget?: number) {
+  practice.start(mode, fixedTarget);
+  fileInput.click();
+}
+
+$('card-fixed').addEventListener('click', () => { setupValue = practice.fixedTarget(); renderSetup(); showScreen('setup'); });
+$('card-ladder').addEventListener('click', () => openAlbum('ladder'));
+$('card-stroke').addEventListener('click', () => alert(t('stroke.notYet')));
+
+let setupValue = practice.fixedTarget();
+const setupTarget = $('setup-target');
+function renderSetup() {
+  setupTarget.innerHTML = `${setupValue.toFixed(1)}<small>m</small>`;
+  document.querySelectorAll<HTMLButtonElement>('.quick button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === setupValue)));
+}
+const stepSetup = (d: number) => { setupValue = Math.min(20, Math.max(0.5, Math.round((setupValue + d) * 2) / 2)); renderSetup(); };
+$('setup-minus').addEventListener('click', () => stepSetup(-0.5));
+$('setup-plus').addEventListener('click', () => stepSetup(0.5));
+document.querySelectorAll<HTMLButtonElement>('.quick button').forEach((b) => b.addEventListener('click', () => { setupValue = Number(b.dataset.v); renderSetup(); }));
+$('setup-done').addEventListener('click', () => openAlbum('fixed', setupValue));
+$('next-video').addEventListener('click', () => openAlbum(practice.mode(), practice.mode() === 'fixed' ? practice.fixedTarget() : undefined));
+
 // ---------- state ----------
 let track: VideoTrack | null = null;
 let data: Uint8Array | null = null;
@@ -89,6 +128,9 @@ fileInput.addEventListener('change', async () => {
   if (!file) return;
   stopPlayback();
   reset();
+  showScreen('view');
+  summaryBox.innerHTML = `<div class="sum-row"><span>${t('result.target')}</span><b>${fmtM(practice.target())}</b></div><p class="status">${t('result.analyzing')}</p>`;
+  detailsBox.replaceChildren();
   fileName = file.name;
   fileKey = `${file.name}|${file.size}|${file.lastModified}`;
   try {
@@ -129,7 +171,6 @@ function reset() {
 async function runAnalysis() {
   if (!track || !data) return;
   analyzeBtn.disabled = true;
-  fileInput.disabled = true;
   progress.hidden = false;
   progressBar.style.width = '0%';
   try {
@@ -142,8 +183,6 @@ async function runAnalysis() {
     status.textContent = '';
     const outcome = practice.onAnalysis(analysis.putts, fileKey);
     renderResult(analysis, outcome);
-    placeholder.hidden = true;
-    analysed.hidden = false;
     void historyView.refresh();
     // show the ball at rest, just before impact
     const p = analysis.putts[0];
@@ -153,7 +192,6 @@ async function runAnalysis() {
   } finally {
     progress.hidden = true;
     analyzeBtn.disabled = false;
-    fileInput.disabled = false;
   }
 }
 analyzeBtn.addEventListener('click', () => void runAnalysis());
@@ -161,27 +199,35 @@ analyzeBtn.addEventListener('click', () => void runAnalysis());
 // ---------- result ----------
 function renderResult(a: Analysis, o: PracticeOutcome) {
   diagBox.replaceChildren(diagnosticsBlock(a, !a.putts.length));
+  const target = o.kind === 'recorded' ? o.attempt.target : practice.target();
   if (!a.putts.length || o.kind === 'none') {
-    resultBox.className = 'result none';
-    resultBox.innerHTML = `<p>${t('practice.noPutt')}</p>`;
+    summaryBox.className = 'summary none';
+    summaryBox.innerHTML = `<div class="sum-row"><span>${t('result.target')}</span><b>${fmtM(target)}</b></div><p>${t('practice.noPutt')}</p>`;
+    detailsBox.replaceChildren();
     return;
   }
   const p = a.putts[0];
   const roll = rollingSpeed(p);
-  const dist = o.distance;
-  let verdictLine = '';
+  const fmt = (v: number, d = 2) => v.toFixed(d);
+  let verdictHtml = '';
   let cls = 'neutral';
   if (o.kind === 'recorded') {
     const at = o.attempt;
     cls = at.outcome;
-    verdictLine = at.outcome === 'success'
+    verdictHtml = at.outcome === 'success'
       ? t('practice.success', { e: `${at.error >= 0 ? '+' : '−'}${fmtCm(at.error)}`, p: fmtPct(at.errorFrac) })
       : t('practice.miss', { e: fmtCm(at.error), dir: t(`outcome.${at.outcome}` as const), p: fmtPct(at.errorFrac) });
-    verdictLine = `<span class="vs">${t('practice.target', { t: fmtM(at.target) })}</span><b>${verdictLine}</b>`;
-    if (o.multi > 1) verdictLine += `<small>${t('practice.multi', { n: o.multi })}</small>`;
-  } else verdictLine = `<small>${t('result.alreadyRecorded')}</small>`;
-  const fmt = (v: number, d = 2) => v.toFixed(d);
+    if (o.multi > 1) verdictHtml += `<small>${t('practice.multi', { n: o.multi })}</small>`;
+  } else verdictHtml = `<small>${t('result.alreadyRecorded')}</small>`;
+  summaryBox.className = `summary ${cls}`;
+  summaryBox.innerHTML = `
+    <div class="sum-row"><span>${t('result.target')}</span><b>${fmtM(target)}</b></div>
+    <div class="sum-row actual"><span>${t('result.actual')}</span><b>${fmt(o.distance)}<small>m</small></b></div>
+    <p class="sum-verdict">${verdictHtml}</p>`;
   const rows: [string, string][] = [
+    [t('card.launch'), `${fmt(p.launchSpeed)} m/s`],
+    [`${t('card.roll')} ${roll.measured ? t('card.measured') : t('card.computed')}`, `${fmt(roll.speed)} m/s`],
+    [t('card.stimp', { s: '' }).trim(), `${green.stimp} ${green.unit}`],
     [t('card.rollStart'), p.rollSpeed !== undefined ? t('card.rollStartAfter', { ms: fmt(p.rollStartTime! * 1000, 0) }) : t('card.rollOffscreen')],
     [t('card.method'), p.launchMethod === 'two-phase' ? t('card.methodTwo') : t('card.methodQuad')],
     [t('card.skidDecel'), `${fmt(p.skidDecel ?? p.deceleration)} m/s²`],
@@ -189,16 +235,7 @@ function renderResult(a: Analysis, o: PracticeOutcome) {
     [t('card.ruler'), `${fmt(p.diameterPx, 1)} px · ${fmt(p.mmPerPx, 3)} mm/px`],
     [t('card.fit'), `${fmt(p.residualMm)} mm`],
   ];
-  resultBox.className = `result ${cls}`;
-  resultBox.innerHTML = `
-    <span class="label">${t('result.distance')} · ${t('card.stimp', { s: `${green.stimp} ${green.unit}` })}</span>
-    <div class="dist">${fmt(dist)}<small>m</small></div>
-    <div class="verdict-line">${verdictLine}</div>
-    <dl class="speeds">
-      <div><dt>${t('card.launch')}</dt><dd>${fmt(p.launchSpeed)} m/s</dd></div>
-      <div><dt>${t('card.roll')} ${roll.measured ? t('card.measured') : t('card.computed')}</dt><dd>${fmt(roll.speed)} m/s</dd></div>
-    </dl>
-    <details><summary>${t('card.details')}</summary><dl class="details">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details>`;
+  detailsBox.innerHTML = `<dl class="details">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 }
 
 function diagnosticsBlock(a: Analysis, open: boolean): HTMLElement {
@@ -316,7 +353,7 @@ slider.addEventListener('input', () => { stopPlayback(); show(Number(slider.valu
 $('prev').addEventListener('click', () => step(-1));
 $('next').addEventListener('click', () => step(1));
 document.addEventListener('keydown', (e) => {
-  if (analysed.hidden || settings.open || e.target instanceof HTMLInputElement) return;
+  if (viewScreen.hidden || settings.open || e.target instanceof HTMLInputElement) return;
   if (e.key === 'ArrowLeft') step(-1);
   if (e.key === 'ArrowRight') step(1);
   if (e.key === ' ') { e.preventDefault(); playBtn.click(); }
@@ -414,3 +451,6 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 // keep lastBitmap referenced for redraws after layout changes
 window.addEventListener('resize', () => { if (lastBitmap && track) draw(lastBitmap, track.rotation, lastBitmap === ownedBitmap); });
+
+// start on the home screen (after everything above is set up)
+showScreen('home');
