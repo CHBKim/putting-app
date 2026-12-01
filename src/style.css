@@ -213,3 +213,8 @@ button.danger { color: var(--err-text); }
 .devtools { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--line); }
 .devtools > summary { cursor: pointer; color: var(--muted); padding: 8px 0; font-weight: 600; }
 .devtools .batch { margin-top: 20px; border-top: 0; padding-top: 0; }
+
+.camtest { margin-top: 20px; }
+.camtest h2 { font-size: 18px; margin: 0 0 4px; }
+.camtest-video { display: block; width: 100%; max-height: 200px; margin: 8px 0; background: #000; border-radius: 8px; object-fit: contain; }
+.camtest td { white-space: normal; text-align: left; }

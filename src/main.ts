@@ -6,6 +6,7 @@ import type { Putt } from './track';
 import { setupBatch } from './batch';
 import { setupPractice } from './practice';
 import { setupHistory } from './history';
+import { setupCamTest } from './camtest';
 import { parseGreenSettings, puttGreenDistance, rollingSpeed, stimpMeters, type GreenSettings } from './green';
 import { applyStatic, lang, setLang, t } from './i18n';
 
@@ -378,6 +379,7 @@ $('csv').addEventListener('click', () => {
 });
 
 setupBatch();
+setupCamTest();
 
 // offline support / home-screen app (only on the real site, not during development)
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
