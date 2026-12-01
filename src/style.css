@@ -206,3 +206,10 @@ table.judge td { white-space: normal; }
 .history details summary { color: var(--muted); cursor: pointer; }
 .history .actions { margin-top: 16px; }
 button.danger { color: var(--err-text); }
+
+.title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.lang { width: auto; min-height: 36px; padding: 6px 12px; font-size: 14px; background: var(--surface); color: var(--text); border: 1px solid var(--line); }
+.speed button.small { margin-top: 8px; min-height: 44px; }
+.devtools { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--line); }
+.devtools > summary { cursor: pointer; color: var(--muted); padding: 8px 0; font-weight: 600; }
+.devtools .batch { margin-top: 20px; border-top: 0; padding-top: 0; }

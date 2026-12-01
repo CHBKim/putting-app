@@ -3,6 +3,7 @@ import type { GreenSettings } from './green';
 import { puttGreenDistance, rollingSpeed, stimpMeters } from './green';
 import type { PuttRecord } from './stats';
 import { addPutt, allPutts, memoryOnly } from './store';
+import { t } from './i18n';
 import type { Putt } from './track';
 import {
   DEFAULT_TRAINING, newSession, record, summarize, type Attempt, type Mode, type Session, type TrainingConfig,
@@ -91,28 +92,29 @@ export function setupPractice(getGreen: () => GreenSettings, onRecorded: () => v
     targetEl.textContent = m(session.target);
     if (c.mode === 'ladder') {
       noteEl.textContent = session.ladder.justCompleted
-        ? `사다리 완료! ${m(c.ladder.start)}부터 다시 시작해요.`
-        : `사다리 ${m(session.ladder.rung)} · 성공 ${session.ladder.successes}/${c.ladder.successesToAdvance} (3번 성공하면 ${m(c.ladder.step)} 늘어나요, 최대 ${m(c.ladder.max)})`;
+        ? t('practice.ladderDone', { start: m(c.ladder.start) })
+        : t('practice.noteLadder', { rung: m(session.ladder.rung), n: session.ladder.successes, k: c.ladder.successesToAdvance, step: m(c.ladder.step), max: m(c.ladder.max) });
     } else if (c.mode === 'random') {
-      noteEl.textContent = `${m(c.random.min)}~${m(c.random.max)} 중 무작위 · 많이 틀린 거리가 더 자주 나와요`;
-    } else noteEl.textContent = '같은 거리를 반복해요';
+      noteEl.textContent = t('practice.noteRandom', { min: m(c.random.min), max: m(c.random.max) });
+    } else noteEl.textContent = t('practice.noteFixed');
     renderSummary();
   }
 
   function renderSummary() {
     const s = summarize(session.attempts);
     if (!s.count) { sumEl.replaceChildren(); return; }
-    const trend = Math.abs(s.meanError) < 0.005 ? '평균 오차 거의 0' : `평균 ${cm(s.meanError)} ${s.meanError < 0 ? '짧음' : '김'}`;
+    const trend = Math.abs(s.meanError) < 0.005 ? t('practice.trendZero')
+      : t(s.meanError < 0 ? 'practice.trendShort' : 'practice.trendLong', { x: cm(s.meanError) });
     const rows = session.attempts.slice(-8).reverse().map((a) =>
       `<tr class="${a.outcome}"><td>${m(a.target)}</td><td>${a.actual.toFixed(2)} m</td><td>${a.error >= 0 ? '+' : '−'}${cm(a.error)}</td><td>${label(a)}</td></tr>`).join('');
     sumEl.innerHTML = `
-      <p><b>지금 연습:</b> ${s.count}개 · 성공 ${s.successes} (${Math.round((100 * s.successes) / s.count)}%) · ${trend}</p>
-      <div class="table-wrap"><table><thead><tr><th>목표</th><th>결과</th><th>오차</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-      ${memoryOnly() ? '<p class="hint">이 브라우저는 저장을 막고 있어서, 기록이 이번에만 남아요.</p>' : ''}`;
+      <p>${t('practice.summary', { n: s.count, s: s.successes, p: Math.round((100 * s.successes) / s.count), trend })}</p>
+      <div class="table-wrap"><table><thead><tr><th>${t('practice.colTarget')}</th><th>${t('practice.colResult')}</th><th>${t('practice.colError')}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${memoryOnly() ? `<p class="hint">${t('practice.memoryOnly')}</p>` : ''}`;
   }
 
   function label(a: Attempt) {
-    return a.outcome === 'success' ? '성공' : a.outcome === 'short' ? '짧음' : '김';
+    return t(`outcome.${a.outcome}` as const);
   }
 
   function setMode(mode: Mode) {
@@ -152,12 +154,12 @@ export function setupPractice(getGreen: () => GreenSettings, onRecorded: () => v
     onAnalysis(putts, video) {
       if (recorded.has(video)) {
         lastEl.className = 'last warn';
-        lastEl.textContent = '이 영상은 이미 기록했어요. 새로 찍은 영상을 골라 주세요.';
+        lastEl.textContent = t('practice.already');
         return;
       }
       if (!putts.length) {
         lastEl.className = 'last warn';
-        lastEl.textContent = '퍼트를 찾지 못했어요. 같은 목표로 다시 찍어 주세요.';
+        lastEl.textContent = t('practice.noPutt');
         return;
       }
       recorded.add(video);
@@ -173,13 +175,13 @@ export function setupPractice(getGreen: () => GreenSettings, onRecorded: () => v
       session.attempts[session.attempts.length - 1] = rec;
       saveSession();
       void addPutt(rec).then(onRecorded);
-      const head = `목표 ${m(a.target)} → <b>${dist.toFixed(2)} m</b>`;
+      const head = t('practice.head', { t: m(a.target), d: `${dist.toFixed(2)} m` });
       const verdict = a.outcome === 'success'
-        ? `성공 (${a.error >= 0 ? '+' : '−'}${cm(a.error)}, ${pct(a.errorFrac)})`
-        : `${cm(a.error)} ${a.outcome === 'short' ? '짧음' : '김'} (${pct(a.errorFrac)})`;
+        ? t('practice.success', { e: `${a.error >= 0 ? '+' : '−'}${cm(a.error)}`, p: pct(a.errorFrac) })
+        : t('practice.miss', { e: cm(a.error), dir: t(`outcome.${a.outcome}` as const), p: pct(a.errorFrac) });
       lastEl.className = `last ${a.outcome === 'success' ? 'ok' : a.outcome === 'short' ? 'warn' : 'err'}`;
       lastEl.innerHTML = `${head}<br>${verdict}` +
-        (putts.length > 1 ? `<br><small>퍼트가 ${putts.length}개 보여요. 첫 번째만 판정했어요.</small>` : '');
+        (putts.length > 1 ? `<br><small>${t('practice.multi', { n: putts.length })}</small>` : '');
       render();
     },
   };

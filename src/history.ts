@@ -1,6 +1,7 @@
 // Step 4-3 page section: saved putts — totals, per-day trend chart, per-distance table, CSV.
 import { allPutts, clearPutts, memoryOnly } from './store';
 import { byDay, byTarget, groupStats, localDate, toCsv, type DayRow, type PuttRecord } from './stats';
+import { t } from './i18n';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const pct = (f: number) => `${Math.round(f * 100)}%`;
@@ -26,7 +27,7 @@ export function setupHistory(): History {
   });
 
   $('hist-clear').addEventListener('click', async () => {
-    if (!confirm(`저장된 퍼트 ${records.length}개를 모두 지울까요? 되돌릴 수 없어요. 지우기 전에 CSV로 저장해 두는 걸 추천해요.`)) return;
+    if (!confirm(t('hist.clearConfirm', { n: records.length }))) return;
     await clearPutts();
     try { localStorage.removeItem('putting.session'); } catch { /* ignore */ }
     location.reload();
@@ -36,27 +37,27 @@ export function setupHistory(): History {
     records = await allPutts();
     empty.hidden = records.length > 0;
     body.hidden = records.length === 0;
-    if (memoryOnly()) empty.textContent = '이 브라우저는 저장을 막고 있어서, 기록이 이번에만 남아요.';
+    if (memoryOnly()) empty.textContent = t('practice.memoryOnly');
     if (!records.length) return;
 
     const all = groupStats(records);
     const today = groupStats(records.filter((r) => localDate(r.at) === localDate(Date.now())));
-    const tendency = Math.abs(all.meanErrorFrac) < 0.02 ? '짧지도 길지도 않음' : all.meanErrorFrac < 0 ? '짧게 치는 편' : '길게 치는 편';
+    const tendency = t(Math.abs(all.meanErrorFrac) < 0.02 ? 'hist.tendZero' : all.meanErrorFrac < 0 ? 'hist.tendShort' : 'hist.tendLong');
     tiles.innerHTML = [
-      tile('전체 퍼트', `${all.count}개`, `오늘 ${today.count}개`),
-      tile('성공률 (±10%)', pct(all.successRate), today.count ? `오늘 ${pct(today.successRate)}` : '오늘 기록 없음'),
-      tile('평균 오차', signedPct(all.meanErrorFrac), tendency),
-      tile('일관성 (오차 흩어짐)', `±${(all.sdErrorFrac * 100).toFixed(0)}%`, '작을수록 일정해요'),
+      tile(t('hist.tileTotal'), t('hist.count', { n: all.count }), t('hist.today', { x: t('hist.count', { n: today.count }) })),
+      tile(t('hist.tileSuccess'), pct(all.successRate), today.count ? t('hist.today', { x: pct(today.successRate) }) : t('hist.noToday')),
+      tile(t('hist.tileError'), signedPct(all.meanErrorFrac), tendency),
+      tile(t('hist.tileConsistency'), `±${(all.sdErrorFrac * 100).toFixed(0)}%`, t('hist.smallerSteadier')),
     ].join('');
 
     const d = byDay(records).slice(-14);
     chart.replaceChildren(dayChart(d));
-    days.innerHTML = table(['날짜', '퍼트', '성공률', '평균 오차', '일관성'],
+    days.innerHTML = table([t('hist.colDate'), t('hist.colPutts'), t('hist.colSuccess'), t('hist.colError'), t('hist.colConsistency')],
       d.slice().reverse().map((r) => [r.date.slice(5).replace('-', '/'), `${r.count}`, pct(r.successRate), signedPct(r.meanErrorFrac), `±${(r.sdErrorFrac * 100).toFixed(0)}%`]));
-    targets.innerHTML = table(['목표', '퍼트', '평균 결과', '흩어짐', '성공률', '경향'],
+    targets.innerHTML = table([t('hist.colTarget'), t('hist.colPutts'), t('hist.colMean'), t('hist.colSpread'), t('hist.colSuccess'), t('hist.colTend')],
       byTarget(records).map((r) => [`${r.target.toFixed(1)} m`, `${r.count}`, `${r.meanActual.toFixed(2)} m`,
         r.count > 1 ? `±${Math.round(r.sdActual * 100)} cm` : '–', pct(r.successRate),
-        Math.abs(r.meanErrorFrac) < 0.02 ? '–' : r.meanErrorFrac < 0 ? '짧음' : '김']));
+        Math.abs(r.meanErrorFrac) < 0.02 ? '–' : t(r.meanErrorFrac < 0 ? 'outcome.short' : 'outcome.long')]));
   }
 
   void refresh();
@@ -85,7 +86,7 @@ function dayChart(rows: DayRow[]): HTMLElement {
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `날짜별 성공률, ${rows.length}일`);
+  svg.setAttribute('aria-label', t('hist.chartAria', { n: rows.length }));
   let html = '';
   for (const g of [0, 0.5, 1]) {
     html += `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" class="grid"/>` +
@@ -115,7 +116,7 @@ function dayChart(rows: DayRow[]): HTMLElement {
   tip.hidden = true;
   const show = (i: number, ev: PointerEvent) => {
     const r = rows[i];
-    tip.innerHTML = `<b>${r.date}</b><br>퍼트 ${r.count}개 · 성공 ${r.successes} (${Math.round(r.successRate * 100)}%)<br>평균 오차 ${signedPct(r.meanErrorFrac)}`;
+    tip.innerHTML = `<b>${r.date}</b><br>${t('hist.tip', { n: r.count, s: r.successes, p: Math.round(r.successRate * 100), e: signedPct(r.meanErrorFrac) })}`;
     tip.hidden = false;
     const box = wrap.getBoundingClientRect();
     const x = Math.min(Math.max(ev.clientX - box.left, 70), box.width - 70);

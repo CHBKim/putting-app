@@ -7,6 +7,12 @@ import { setupBatch } from './batch';
 import { setupPractice } from './practice';
 import { setupHistory } from './history';
 import { parseGreenSettings, puttGreenDistance, rollingSpeed, stimpMeters, type GreenSettings } from './green';
+import { applyStatic, lang, setLang, t } from './i18n';
+
+applyStatic();
+const langBtn = document.getElementById('lang') as HTMLButtonElement;
+langBtn.textContent = lang === 'ko' ? 'EN' : '한국어';
+langBtn.addEventListener('click', () => setLang(lang === 'ko' ? 'en' : 'ko'));
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const fileInput = $<HTMLInputElement>('file');
@@ -67,7 +73,7 @@ fileInput.addEventListener('change', async () => {
   fileName = file.name;
   fileKey = `${file.name}|${file.size}|${file.lastModified}`;
   try {
-    status.textContent = `${file.name} 읽는 중… (${(file.size / 1e6).toFixed(1)} MB)`;
+    status.textContent = t('status.reading', { name: file.name, mb: (file.size / 1e6).toFixed(1) });
     const buf = await file.arrayBuffer();
     track = await demux(buf);
     data = new Uint8Array(buf);
@@ -80,7 +86,7 @@ fileInput.addEventListener('change', async () => {
     if (!support.ok) {
       setControls(false);
       verifyOut.textContent = '';
-      status.textContent = `프레임 수와 시각은 읽었지만 화면에 그릴 수는 없어요. ${support.reason}`;
+      status.textContent = t('status.cannotDraw', { e: support.reason ?? '' });
       return;
     }
     source = new FrameSource(track, data);
@@ -91,7 +97,7 @@ fileInput.addEventListener('change', async () => {
     // practice: analyse right away, no extra tap
     analyzeBtn.click();
   } catch (e) {
-    status.textContent = `오류: ${(e as Error).message ?? e}`;
+    status.textContent = t('status.error', { e: String((e as Error).message ?? e) });
   }
 });
 
@@ -101,6 +107,7 @@ function reset() {
   track = null;
   data = null;
   result.hidden = true;
+  verdict.hidden = true;
   verifyOut.textContent = '';
   label.textContent = '';
   analysis = null;
@@ -114,7 +121,7 @@ function setControls(on: boolean) {
   slider.disabled = !on;
 }
 
-function showInfo(t: VideoTrack, s: TimingSummary) {
+function showInfo(vt: VideoTrack, s: TimingSummary) {
   $('i-count').textContent = `${s.frameCount}장`;
   $('i-fps').textContent = `${s.nominalFps} (평균 ${s.avgFps.toFixed(2)})`;
   $('i-first').textContent = sec(s.firstTime);
@@ -122,18 +129,14 @@ function showInfo(t: VideoTrack, s: TimingSummary) {
   $('i-interval').textContent = s.minInterval === s.maxInterval
     ? ms(s.minInterval)
     : `${ms(s.minInterval)} ~ ${ms(s.maxInterval)}`;
-  const w = t.rotation % 180 ? t.codedHeight : t.codedWidth;
-  const h = t.rotation % 180 ? t.codedWidth : t.codedHeight;
-  $('i-codec').textContent = `${t.codec.split('.')[0]} · ${w}×${h}${t.rotation ? ` · ${t.rotation}° 회전` : ''}`;
+  const w = vt.rotation % 180 ? vt.codedHeight : vt.codedWidth;
+  const h = vt.rotation % 180 ? vt.codedWidth : vt.codedHeight;
+  $('i-codec').textContent = `${vt.codec.split('.')[0]} · ${w}×${h}${vt.rotation ? ` · ${vt.rotation}° 회전` : ''}`;
 
-  if (s.nominalFps >= 100) {
-    verdict.className = 'verdict ok';
-    verdict.textContent = `슬로모 원본이에요: ${s.nominalFps}fps, ${s.frameCount}장, ${s.span.toFixed(3)}초 분량`;
-  } else {
-    verdict.className = 'verdict warn';
-    verdict.textContent = `${s.nominalFps}fps 영상이에요. 슬로모 원본이 아니라 변환된 영상일 수 있어요. ` +
-      `메신저로 받은 영상 대신 휴대폰에서 찍은 원본을 골라 주세요.`;
-  }
+  // only a problem is shown in the practice flow; a good slow-motion file needs no banner
+  verdict.hidden = s.nominalFps >= 100;
+  verdict.className = 'verdict warn';
+  verdict.textContent = t('verdict.notSlowmo', { fps: s.nominalFps });
 }
 
 function show(i: number) {
@@ -215,6 +218,7 @@ function redraw() {
 }
 
 function jumpTo(i: number) {
+  (document.querySelector('details.devtools') as HTMLDetailsElement).open = true;
   slider.value = String(i);
   show(i);
   canvas.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -259,7 +263,7 @@ function renderPutts(a: Analysis) {
   if (!a.putts.length) {
     const p = document.createElement('p');
     p.className = 'verdict warn';
-    p.textContent = '퍼트를 찾지 못했어요. 공이 화면 안에서 멈춰 있다가 굴러가는 장면이 있는지, 공이 흰색인지 확인해 주세요.';
+    p.textContent = t('card.noPutt');
     puttsBox.append(p, diagnosticsBlock(a, true));
     return;
   }
@@ -271,28 +275,28 @@ function renderPutts(a: Analysis) {
     const roll = rollingSpeed(p);
     const stimpText = `${green.stimp} ${green.unit}`;
     const rows: [string, string][] = [
-      ['굴러가기 시작', p.rollSpeed !== undefined ? `임팩트 ${fmt(p.rollStartTime! * 1000, 0)} ms 뒤` : '화면 밖 (임팩트 × 5/7로 계산)'],
-      ['볼 스피드 계산 방식', p.launchMethod === 'two-phase' ? '미끄럼→구름 모델' : '처음 30 cm 2차식'],
-      ['미끄러질 때 감속', p.skidDecel !== undefined ? `${fmt(p.skidDecel)} m/s²` : `${fmt(p.deceleration)} m/s²`],
-      ['구를 때 감속 (매트)', p.rollDecel !== undefined ? `${fmt(p.rollDecel)} m/s²` : '–'],
-      ['임팩트', `프레임 ${p.impactFrame + 1} · ${fmt(p.impactTime, 4)} s`],
-      ['계산 구간', `${Math.round(p.windowMm[0])}–${Math.round(p.windowMm[1])} mm · ${p.pointsUsed}프레임`],
-      ['자 (공 지름)', `${fmt(p.diameterPx, 1)} px → ${fmt(p.mmPerPx, 3)} mm/px`],
-      ['맞춤 오차', `${fmt(p.residualMm)} mm`],
+      [t('card.rollStart'), p.rollSpeed !== undefined ? t('card.rollStartAfter', { ms: fmt(p.rollStartTime! * 1000, 0) }) : t('card.rollOffscreen')],
+      [t('card.method'), p.launchMethod === 'two-phase' ? t('card.methodTwo') : t('card.methodQuad')],
+      [t('card.skidDecel'), p.skidDecel !== undefined ? `${fmt(p.skidDecel)} m/s²` : `${fmt(p.deceleration)} m/s²`],
+      [t('card.rollDecel'), p.rollDecel !== undefined ? `${fmt(p.rollDecel)} m/s²` : '–'],
+      [t('card.impact'), t('card.impactAt', { f: p.impactFrame + 1, t: fmt(p.impactTime, 4) })],
+      [t('card.window'), t('card.windowVal', { a: Math.round(p.windowMm[0]), b: Math.round(p.windowMm[1]), n: p.pointsUsed })],
+      [t('card.ruler'), `${fmt(p.diameterPx, 1)} px → ${fmt(p.mmPerPx, 3)} mm/px`],
+      [t('card.fit'), `${fmt(p.residualMm)} mm`],
     ];
     card.innerHTML = `
-      <h2>퍼트 ${n + 1}</h2>
+      <h2>${t('card.putt', { n: n + 1 })}</h2>
       <div class="big">${fmt(dist)}<small>m</small></div>
-      <p class="note">그린에서 굴러갈 거리${green.unit === 'ft' ? ` (${fmt(dist / 0.3048, 1)} ft)` : ''} · 스팀프 ${stimpText}</p>
+      <p class="note">${t('card.distance')}${green.unit === 'ft' ? ` (${fmt(dist / 0.3048, 1)} ft)` : ''} · ${t('card.stimp', { s: stimpText })}</p>
       <div class="sub-speeds">
-        <div><span>볼 스피드 (임팩트)</span><b>${fmt(p.launchSpeed)} m/s</b></div>
-        <div><span>구르기 시작 속도 ${roll.measured ? '(측정)' : '(계산)'}</span><b>${fmt(roll.speed)} m/s</b></div>
+        <div><span>${t('card.launch')}</span><b>${fmt(p.launchSpeed)} m/s</b></div>
+        <div><span>${t('card.roll')} ${roll.measured ? t('card.measured') : t('card.computed')}</span><b>${fmt(roll.speed)} m/s</b></div>
       </div>
-      <details><summary>자세한 측정값</summary><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details>`;
+      <details><summary>${t('card.details')}</summary><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details>`;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'secondary';
-    btn.textContent = '임팩트 프레임 보기';
+    btn.textContent = t('card.showImpact');
     btn.addEventListener('click', () => jumpTo(p.impactFrame));
     card.append(btn);
     puttsBox.append(card);
@@ -306,15 +310,15 @@ analyzeBtn.addEventListener('click', async () => {
   puttsBox.replaceChildren();
   try {
     analysis = await analyzeVideo(track, data, (done, total) => {
-      analyzeOut.textContent = `공 찾는 중… ${done} / ${total}`;
+      analyzeOut.textContent = t('status.finding', { d: done, t: total });
     });
     const seen = analysis.frames.filter((f) => f.balls.length).length;
-    analyzeOut.textContent = `${analysis.frames.length}프레임 중 ${seen}프레임에서 공을 찾았어요 (${analysis.seconds.toFixed(1)}초 걸림).`;
+    analyzeOut.textContent = t('status.found', { t: analysis.frames.length, n: seen, s: analysis.seconds.toFixed(1) });
     renderPutts(analysis);
     redraw();
     practice.onAnalysis(analysis.putts, fileKey);
   } catch (e) {
-    analyzeOut.textContent = `분석 오류: ${(e as Error).message ?? e}`;
+    analyzeOut.textContent = t('status.analysisError', { e: String((e as Error).message ?? e) });
   } finally {
     analyzeBtn.disabled = false;
   }
@@ -374,3 +378,8 @@ $('csv').addEventListener('click', () => {
 });
 
 setupBatch();
+
+// offline support / home-screen app (only on the real site, not during development)
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => { /* optional */ }); });
+}
