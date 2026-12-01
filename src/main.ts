@@ -4,6 +4,7 @@ import { framesToCsv, summarize, type TimingSummary } from './timing';
 import { analyzeVideo, type Analysis } from './analyze';
 import type { Putt } from './track';
 import { setupBatch } from './batch';
+import { setupPractice } from './practice';
 import { parseGreenSettings, puttGreenDistance, rollingSpeed, stimpMeters, type GreenSettings } from './green';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -42,11 +43,13 @@ function onGreenChange() {
 }
 stimpIn.addEventListener('input', onGreenChange);
 unitIn.addEventListener('change', onGreenChange);
+const practice = setupPractice(() => green);
 
 let track: VideoTrack | null = null;
 let data: Uint8Array | null = null;
 let source: FrameSource | null = null;
 let fileName = '';
+let fileKey = '';
 let wanted = 0;
 let drawing = false;
 let analysis: Analysis | null = null;
@@ -60,6 +63,7 @@ fileInput.addEventListener('change', async () => {
   if (!file) return;
   reset();
   fileName = file.name;
+  fileKey = `${file.name}|${file.size}|${file.lastModified}`;
   try {
     status.textContent = `${file.name} 읽는 중… (${(file.size / 1e6).toFixed(1)} MB)`;
     const buf = await file.arrayBuffer();
@@ -82,6 +86,8 @@ fileInput.addEventListener('change', async () => {
     slider.value = '0';
     setControls(true);
     show(0);
+    // practice: analyse right away, no extra tap
+    analyzeBtn.click();
   } catch (e) {
     status.textContent = `오류: ${(e as Error).message ?? e}`;
   }
@@ -304,6 +310,7 @@ analyzeBtn.addEventListener('click', async () => {
     analyzeOut.textContent = `${analysis.frames.length}프레임 중 ${seen}프레임에서 공을 찾았어요 (${analysis.seconds.toFixed(1)}초 걸림).`;
     renderPutts(analysis);
     redraw();
+    practice.onAnalysis(analysis.putts, fileKey);
   } catch (e) {
     analyzeOut.textContent = `분석 오류: ${(e as Error).message ?? e}`;
   } finally {

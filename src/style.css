@@ -156,3 +156,25 @@ table.judge td { white-space: normal; }
 .putt .sub-speeds b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .putt details { margin: 0 0 12px; font-size: 14px; }
 .putt details summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+
+.practice { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin: 0 0 16px; }
+.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+.modes .mode { min-height: 44px; padding: 8px 4px; background: var(--bg); color: var(--text); border: 1px solid var(--line); font-weight: 600; }
+.modes .mode[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.fixed-row { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; color: var(--muted); }
+.fixed-row[hidden] { display: none; }
+.fixed-row input { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: inherit; font-size: 18px; width: 100%; }
+.target-box { text-align: center; padding: 4px 0 8px; }
+.target-box span { color: var(--muted); font-size: 13px; }
+.target { font-size: 56px; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.target-box .note { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.last { border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: 16px; text-align: center; }
+.last:empty { display: none; }
+.last.ok { background: var(--ok-bg); color: var(--ok-text); }
+.last.warn { background: var(--warn-bg); color: var(--warn-text); }
+.last.err { background: var(--err-bg); color: var(--err-text); }
+.session-summary p { margin: 8px 0 4px; font-size: 14px; }
+.session-summary tr.success td { color: var(--ok-text); }
+.session-summary tr.short td { color: var(--warn-text); }
+.session-summary tr.long td { color: var(--err-text); }
+.practice #new-session { margin-top: 8px; min-height: 44px; }
