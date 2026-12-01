@@ -197,6 +197,38 @@ export async function forEachFrame(
 }
 
 /**
+ * Decode frames [from..to] (presentation order) and hand each VideoFrame with
+ * its presentation index to `onFrame`, which must not keep the frame (it is
+ * closed afterwards). Decodes from the keyframe before `from`.
+ */
+export async function decodeFrames(
+  track: VideoTrack,
+  data: Uint8Array,
+  from: number,
+  to: number,
+  onFrame: (frame: VideoFrame, index: number) => void | Promise<void>,
+  shouldStop: () => boolean = () => false,
+): Promise<void> {
+  const usToIndex = new Map<number, number>();
+  track.frames.forEach((f) => usToIndex.set(toUs(f.cts, track.timescale), f.index));
+  const syncs = syncDecodeIndices(track.samples);
+  // decode order range covering the presentation range
+  const dFrom = Math.min(...track.frames.slice(from, to + 1).map((f) => f.decodeIndex));
+  const dTo = Math.max(...track.frames.slice(from, to + 1).map((f) => f.decodeIndex));
+  let k = syncs[0] ?? 0;
+  for (const sIdx of syncs) if (sIdx <= dFrom) k = sIdx;
+  await decodeRange(track, data, k, Math.min(track.samples.length - 1, dTo + 4), async (frame) => {
+    try {
+      const i = usToIndex.get(frame.timestamp);
+      if (i === undefined || i < from || i > to || shouldStop()) return;
+      await onFrame(frame, i);
+    } finally {
+      try { frame.close(); } catch { /* already closed */ }
+    }
+  }, undefined, shouldStop);
+}
+
+/**
  * Play frames [from..to] (presentation order) in order: decodes from the
  * keyframe before `from`, hands each picture to `onPicture` as it is decoded.
  * `onPicture` may wait (e.g. to pace playback); decoding waits with it.
@@ -211,27 +243,13 @@ export async function playRange(
   shouldStop: () => boolean,
   maxWidth = 960,
 ): Promise<void> {
-  const usToIndex = new Map<number, number>();
-  track.frames.forEach((f) => usToIndex.set(toUs(f.cts, track.timescale), f.index));
-  const syncs = syncDecodeIndices(track.samples);
-  // decode order range covering the presentation range
-  const dFrom = Math.min(...track.frames.slice(from, to + 1).map((f) => f.decodeIndex));
-  const dTo = Math.max(...track.frames.slice(from, to + 1).map((f) => f.decodeIndex));
-  let k = syncs[0] ?? 0;
-  for (const sIdx of syncs) if (sIdx <= dFrom) k = sIdx;
-  await decodeRange(track, data, k, Math.min(track.samples.length - 1, dTo + 4), async (frame) => {
-    try {
-      const i = usToIndex.get(frame.timestamp);
-      if (i === undefined || i < from || i > to || shouldStop()) return;
-      const scale = Math.min(1, maxWidth / frame.displayWidth);
-      const bmp = await createImageBitmap(frame, {
-        resizeWidth: Math.round(frame.displayWidth * scale),
-        resizeHeight: Math.round(frame.displayHeight * scale),
-      });
-      frame.close();
-      await onPicture(bmp, i);
-    } finally {
-      try { frame.close(); } catch { /* already closed */ }
-    }
-  }, undefined, shouldStop);
+  await decodeFrames(track, data, from, to, async (frame, i) => {
+    const scale = Math.min(1, maxWidth / frame.displayWidth);
+    const bmp = await createImageBitmap(frame, {
+      resizeWidth: Math.round(frame.displayWidth * scale),
+      resizeHeight: Math.round(frame.displayHeight * scale),
+    });
+    frame.close();
+    await onPicture(bmp, i);
+  }, shouldStop);
 }

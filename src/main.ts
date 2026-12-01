@@ -1,7 +1,9 @@
 import { demux, type VideoTrack } from './demux';
 import { checkSupport, FrameSource, playRange, verifyAllFrames } from './decoder';
 import { framesToCsv, summarize, type TimingSummary } from './timing';
-import { analyzeVideo, type Analysis } from './analyze';
+import { analyzeVideo, trackPutter, type Analysis } from './analyze';
+import { PUTTER_SCALE } from './putter';
+import { strokeStart } from './stroke';
 import { setupBatch } from './batch';
 import { fmtCm, fmtM, fmtPct, setupPractice, type PracticeOutcome } from './practice';
 import { setupHistory } from './history';
@@ -187,6 +189,16 @@ async function runAnalysis() {
       progressBar.style.width = `${(100 * done) / total}%`;
       status.textContent = t('status.finding', { d: done, t: total });
     });
+    // S1–S2: follow the putter head (a second, shorter decode)
+    const p0 = analysis.putts[0];
+    if (p0) {
+      progressBar.style.width = '0%';
+      const a = analysis;
+      a.head = await trackPutter(track, data, a.frames, p0, (done, total) => {
+        progressBar.style.width = `${(100 * done) / total}%`;
+        status.textContent = t('status.putter', { d: done, t: total });
+      }).catch(() => null);
+    }
     const seen = analysis.frames.filter((f) => f.balls.length).length;
     analyzeOut.textContent = t('status.found', { t: analysis.frames.length, n: seen, s: analysis.seconds.toFixed(1) });
     status.textContent = '';
@@ -336,6 +348,25 @@ function draw(bmp: ImageBitmap, rotation: number, owned: boolean) {
 function drawOverlay(i: number, px: number) {
   const p = analysis?.putts[0];
   if (!p) return;
+  // putter head: its path so far (cyan) and a mark on the head now
+  const head = analysis?.head;
+  if (head) {
+    const pts = head.points.filter((q) => q.ok && q.frame <= i);
+    if (pts.length > 1) {
+      ctx.lineWidth = 3 * px;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+      ctx.beginPath();
+      pts.forEach((q, n) => (n ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      ctx.stroke();
+    }
+    const now = head.points.find((q) => q.frame === i && q.ok);
+    if (now) {
+      const m = head.model, S = PUTTER_SCALE;
+      ctx.lineWidth = 2 * px;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.95)';
+      ctx.strokeRect(now.x - m.tx * S, now.y - m.ty * S, m.w * S, m.h * S);
+    }
+  }
   // the path travelled so far (yellow), and the putted ball itself (green)
   const upTo = p.path.filter((q) => q.frame <= i);
   if (upTo.length > 1) {
@@ -375,7 +406,10 @@ function playSpan(): [number, number] {
   const n = track!.frames.length;
   const p = analysis?.putts[0];
   if (!p) return [0, n - 1];
-  return [Math.max(0, p.impactFrame - 24), Math.min(n - 1, p.path[p.path.length - 1].frame + 8)];
+  // start a little before the backswing when the head was followed
+  const start = analysis?.head ? strokeStart(analysis.head.points, analysis.head.model) : null;
+  const from = start !== null ? Math.min(p.impactFrame - 24, start - 12) : p.impactFrame - 24;
+  return [Math.max(0, from), Math.min(n - 1, p.path[p.path.length - 1].frame + 8)];
 }
 
 function setPlaying(on: boolean) {

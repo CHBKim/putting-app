@@ -1,9 +1,11 @@
 // Browser glue for step 2: decode every frame, detect the ball, find putts.
 import type { Img } from './ball';
 import type { VideoTrack } from './demux';
-import { forEachFrame } from './decoder';
+import { decodeFrames, forEachFrame } from './decoder';
 import { COARSE_SCALE, detectBalls, type FrameAccess } from './pipeline';
 import { findPutts, type FrameObs, type Putt } from './track';
+import { findAddress, grayOf, PUTTER_SCALE, PutterTracker, registerPutter, type HeadPoint, type PutterModel } from './putter';
+import { FOLLOW_FRAMES } from './stroke';
 import { planesOf, yuvAccess } from './yuv';
 
 export interface Diagnostics {
@@ -18,6 +20,38 @@ export interface Diagnostics {
   firstMeanRgb: [number, number, number];
 }
 
+/** Canvas fallback for browsers that cannot copy YUV planes out of a VideoFrame. */
+function makeCanvasAccess() {
+  let small: CanvasRenderingContext2D | null = null;
+  let roi: CanvasRenderingContext2D | null = null;
+  return (frame: VideoFrame): FrameAccess => {
+    const W = frame.displayWidth, H = frame.displayHeight;
+    return {
+      width: W, height: H,
+      small: (scale: number) => {
+        const sw = Math.floor(W / scale), sh = Math.floor(H / scale);
+        if (!small || small.canvas.width !== sw || small.canvas.height !== sh) small = ctx2d(sw, sh);
+        small.drawImage(frame, 0, 0, sw, sh);
+        return toImg(small.getImageData(0, 0, sw, sh));
+      },
+      region: (x, y, w, h) => {
+        roi ??= ctx2d(400, 400);
+        if (roi.canvas.width < w || roi.canvas.height < h) {
+          roi.canvas.width = Math.max(roi.canvas.width, w);
+          roi.canvas.height = Math.max(roi.canvas.height, h);
+        }
+        roi.drawImage(frame, x, y, w, h, 0, 0, w, h);
+        return toImg(roi.getImageData(0, 0, w, h));
+      },
+    };
+  };
+}
+
+async function accessOf(frame: VideoFrame, canvas: (f: VideoFrame) => FrameAccess): Promise<{ fa: FrameAccess; source: string }> {
+  const planes = await planesOf(frame).catch(() => null);
+  return planes ? { fa: yuvAccess(planes), source: String(frame.format) } : { fa: canvas(frame), source: 'canvas' };
+}
+
 export interface Analysis {
   frames: FrameObs[];
   putts: Putt[];
@@ -25,6 +59,8 @@ export interface Analysis {
   diag: Diagnostics;
   /** first frame at full resolution (coded orientation), when requested */
   firstFrame?: Img;
+  /** putter head, when it was found (S1–S2) */
+  head?: { model: PutterModel; points: HeadPoint[] } | null;
 }
 
 function ctx2d(w: number, h: number): CanvasRenderingContext2D {
@@ -53,35 +89,12 @@ export async function analyzeVideo(
   const diag: Diagnostics = {
     pixelSource: '', frameFormat: '', framesWithBall: 0, framesAnalysed: 0, firstSmall: null, firstMeanRgb: [0, 0, 0],
   };
-  let small: CanvasRenderingContext2D | null = null;
-  let roi: CanvasRenderingContext2D | null = null;
-
-  const canvasAccess = (frame: VideoFrame): FrameAccess => {
-    const W = frame.displayWidth, H = frame.displayHeight;
-    const sw = Math.floor(W / COARSE_SCALE), sh = Math.floor(H / COARSE_SCALE);
-    small ??= ctx2d(sw, sh);
-    roi ??= ctx2d(400, 400);
-    const s = small, r = roi;
-    return {
-      width: W, height: H,
-      small: () => { s.drawImage(frame, 0, 0, sw, sh); return toImg(s.getImageData(0, 0, sw, sh)); },
-      region: (x, y, w, h) => {
-        if (r.canvas.width < w || r.canvas.height < h) {
-          r.canvas.width = Math.max(r.canvas.width, w);
-          r.canvas.height = Math.max(r.canvas.height, h);
-        }
-        r.drawImage(frame, x, y, w, h, 0, 0, w, h);
-        return toImg(r.getImageData(0, 0, w, h));
-      },
-    };
-  };
+  const canvas = makeCanvasAccess();
 
   await forEachFrame(track, data, async (frame, i) => {
     diag.frameFormat ||= String(frame.format);
-    let fa: FrameAccess;
-    const planes = await planesOf(frame).catch(() => null);
-    if (planes) { fa = yuvAccess(planes); diag.pixelSource ||= frame.format!; }
-    else { fa = canvasAccess(frame); diag.pixelSource ||= 'canvas'; }
+    const { fa, source } = await accessOf(frame, canvas);
+    diag.pixelSource ||= source;
     if (opts.captureFirstFrame && i === 0) firstFrame = fa.region(0, 0, fa.width, fa.height);
     if (!diag.firstSmall) {
       diag.firstSmall = fa.small(COARSE_SCALE);
@@ -95,4 +108,45 @@ export async function analyzeVideo(
 
   const done = frames.filter(Boolean);
   return { frames: done, putts: findPutts(done), seconds: (performance.now() - t0) / 1000, diag, firstFrame };
+}
+
+/**
+ * S1–S2: remember the putter head at address and follow it to the end of the
+ * follow-through. Decodes only that part of the video a second time.
+ * Returns null when no address scene or no head is found.
+ */
+export async function trackPutter(
+  track: VideoTrack,
+  data: Uint8Array,
+  frames: FrameObs[],
+  putt: Putt,
+  onProgress: (done: number, total: number) => void,
+): Promise<{ model: PutterModel; points: HeadPoint[] } | null> {
+  const hint = findAddress(frames, putt);
+  if (!hint) return null;
+  const from = hint.frame, to = Math.min(track.frames.length - 1, putt.impactFrame + FOLLOW_FRAMES);
+  const canvas = makeCanvasAccess();
+  let tracker: PutterTracker | null = null;
+  let failed = false;
+  // the decoder gives frames in presentation order; keep a small buffer anyway
+  const pending = new Map<number, ReturnType<typeof grayOf>>();
+  let next = from;
+  await decodeFrames(track, data, from, to, async (frame, i) => {
+    const { fa } = await accessOf(frame, canvas);
+    pending.set(i, grayOf(fa.small(PUTTER_SCALE)));
+    while (pending.has(next)) {
+      const g = pending.get(next)!;
+      pending.delete(next);
+      if (!tracker) {
+        const m = registerPutter(g, hint, putt);
+        if (!m) { failed = true; return; }
+        tracker = new PutterTracker(m);
+      }
+      tracker.push(next, track.frames[next].time, g);
+      next++;
+    }
+    onProgress(i - from + 1, to - from + 1);
+  }, () => failed);
+  const tr = tracker as PutterTracker | null;
+  return tr ? { model: tr.model, points: tr.points } : null;
 }
