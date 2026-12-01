@@ -10,7 +10,7 @@
 <body>
   <header>
     <h1>퍼팅 분석기</h1>
-    <p class="sub">4단계 · 훈련 모드</p>
+    <p class="sub">4단계 · 기록과 통계</p>
   </header>
 
   <main>
@@ -87,6 +87,23 @@
         <button id="csv" type="button" class="secondary">프레임별 시각·공 위치 CSV 저장</button>
       </div>
       <p id="verify-result" class="status"></p>
+    </section>
+
+    <section class="history" aria-labelledby="hist-h">
+      <h2 id="hist-h">기록·통계</h2>
+      <p id="hist-empty" class="hint">아직 기록이 없어요. 연습한 퍼트가 이 휴대폰 안에 저장돼요.</p>
+      <div id="hist-body" hidden>
+        <div id="hist-tiles" class="tiles"></div>
+        <h3>날짜별 성공률 (목표 ±10%)</h3>
+        <div id="hist-chart"></div>
+        <details><summary>표로 보기</summary><div id="hist-days"></div></details>
+        <h3>거리별</h3>
+        <div id="hist-targets"></div>
+        <div class="actions">
+          <button id="hist-csv" type="button" class="secondary">기록 CSV 저장</button>
+          <button id="hist-clear" type="button" class="secondary danger">모든 기록 지우기</button>
+        </div>
+      </div>
     </section>
 
     <section class="batch">

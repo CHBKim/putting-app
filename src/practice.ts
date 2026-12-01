@@ -1,6 +1,8 @@
 // Step 4-2 page section: practice modes, current target, result of the last putt.
 import type { GreenSettings } from './green';
-import { puttGreenDistance } from './green';
+import { puttGreenDistance, rollingSpeed, stimpMeters } from './green';
+import type { PuttRecord } from './stats';
+import { addPutt, allPutts, memoryOnly } from './store';
 import type { Putt } from './track';
 import {
   DEFAULT_TRAINING, newSession, record, summarize, type Attempt, type Mode, type Session, type TrainingConfig,
@@ -8,6 +10,20 @@ import {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const KEY = 'putting.training';
+const SESSION_KEY = 'putting.session';
+/** a practice continues after a reload if the last putt was this recent */
+const SESSION_GAP_MS = 3 * 60 * 60 * 1000;
+
+interface SavedSession { id: string; target: number; ladder: Session['ladder']; lastAt: number }
+
+function loadSaved(): SavedSession | null {
+  try {
+    const o = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null');
+    return o && typeof o.id === 'string' && Date.now() - o.lastAt < SESSION_GAP_MS ? o : null;
+  } catch { return null; }
+}
+
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 function loadConfig(): TrainingConfig {
   try {
@@ -31,7 +47,7 @@ export interface Practice {
   onAnalysis(putts: Putt[], video: string): void;
 }
 
-export function setupPractice(getGreen: () => GreenSettings): Practice {
+export function setupPractice(getGreen: () => GreenSettings, onRecorded: () => void): Practice {
   const modeBtns = [...document.querySelectorAll<HTMLButtonElement>('.mode')];
   const fixedRow = $('fixed-row');
   const fixedIn = $<HTMLInputElement>('fixed-target');
@@ -42,9 +58,31 @@ export function setupPractice(getGreen: () => GreenSettings): Practice {
   const newBtn = $<HTMLButtonElement>('new-session');
 
   let session: Session = newSession(loadConfig());
+  let sessionId = newId();
   // videos already counted in this practice (picking one again must not count twice)
   const recorded = new Set<string>();
   fixedIn.value = String(session.config.fixedTarget);
+
+  function saveSession() {
+    try {
+      const v: SavedSession = { id: sessionId, target: session.target, ladder: session.ladder, lastAt: Date.now() };
+      localStorage.setItem(SESSION_KEY, JSON.stringify(v));
+    } catch { /* private mode */ }
+  }
+
+  // continue the last practice after a reload (same target, ladder step, putts)
+  const saved = loadSaved();
+  if (saved) {
+    sessionId = saved.id;
+    session.target = saved.target;
+    session.ladder = saved.ladder;
+    void allPutts().then((rs) => {
+      const mine = rs.filter((r) => r.sessionId === saved.id);
+      session.attempts = mine;
+      mine.forEach((r) => r.video && recorded.add(r.video));
+      render();
+    });
+  }
 
   function render() {
     const c = session.config;
@@ -70,7 +108,7 @@ export function setupPractice(getGreen: () => GreenSettings): Practice {
     sumEl.innerHTML = `
       <p><b>지금 연습:</b> ${s.count}개 · 성공 ${s.successes} (${Math.round((100 * s.successes) / s.count)}%) · ${trend}</p>
       <div class="table-wrap"><table><thead><tr><th>목표</th><th>결과</th><th>오차</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-      <p class="hint">기록은 아직 저장되지 않아요. 새로고침하면 사라져요 (4-3에서 저장 기능을 넣어요).</p>`;
+      ${memoryOnly() ? '<p class="hint">이 브라우저는 저장을 막고 있어서, 기록이 이번에만 남아요.</p>' : ''}`;
   }
 
   function label(a: Attempt) {
@@ -85,6 +123,7 @@ export function setupPractice(getGreen: () => GreenSettings): Practice {
     session = newSession(c);
     session.attempts = attempts;
     lastEl.replaceChildren();
+    saveSession();
     render();
   }
 
@@ -95,12 +134,15 @@ export function setupPractice(getGreen: () => GreenSettings): Practice {
     session.config = { ...session.config, fixedTarget: v };
     saveConfig(session.config);
     if (session.config.mode === 'fixed') session.target = v;
+    saveSession();
     render();
   });
   newBtn.addEventListener('click', () => {
     session = newSession(session.config);
+    sessionId = newId();
     recorded.clear();
     lastEl.replaceChildren();
+    saveSession();
     render();
   });
 
@@ -119,8 +161,18 @@ export function setupPractice(getGreen: () => GreenSettings): Practice {
         return;
       }
       recorded.add(video);
-      const dist = puttGreenDistance(putts[0], getGreen());
+      const green = getGreen();
+      const p = putts[0];
+      const dist = puttGreenDistance(p, green);
       const a = record(session, dist, Math.random, video);
+      const roll = rollingSpeed(p);
+      const rec: PuttRecord = {
+        ...a, sessionId, launchSpeed: p.launchSpeed, rollSpeed: roll.speed, rollMeasured: roll.measured,
+        stimpM: stimpMeters(green), stimpValue: green.stimp, stimpUnit: green.unit, diameterPx: p.diameterPx,
+      };
+      session.attempts[session.attempts.length - 1] = rec;
+      saveSession();
+      void addPutt(rec).then(onRecorded);
       const head = `목표 ${m(a.target)} → <b>${dist.toFixed(2)} m</b>`;
       const verdict = a.outcome === 'success'
         ? `성공 (${a.error >= 0 ? '+' : '−'}${cm(a.error)}, ${pct(a.errorFrac)})`

@@ -5,6 +5,7 @@ import { analyzeVideo, type Analysis } from './analyze';
 import type { Putt } from './track';
 import { setupBatch } from './batch';
 import { setupPractice } from './practice';
+import { setupHistory } from './history';
 import { parseGreenSettings, puttGreenDistance, rollingSpeed, stimpMeters, type GreenSettings } from './green';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -43,7 +44,8 @@ function onGreenChange() {
 }
 stimpIn.addEventListener('input', onGreenChange);
 unitIn.addEventListener('change', onGreenChange);
-const practice = setupPractice(() => green);
+const historyView = setupHistory();
+const practice = setupPractice(() => green, () => void historyView.refresh());
 
 let track: VideoTrack | null = null;
 let data: Uint8Array | null = null;
