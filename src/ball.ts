@@ -336,64 +336,108 @@ function fitCircle(pts: [number, number][]): { x: number; y: number; r: number }
  * centre, find where the feature crosses halfway between that ray's inside and
  * outside levels, then fit a circle and drop outliers (red line, glare).
  */
+/** Small deterministic random generator, so the same video always gives the same answer. */
+function rng(seed: number) {
+  let x = seed >>> 0 || 1;
+  return () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) / 4294967296; };
+}
+
+function circleFrom3(a: [number, number], b: [number, number], c: [number, number]) {
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+  if (Math.abs(d) < 1e-9) return null;
+  const a2 = a[0] ** 2 + a[1] ** 2, b2 = b[0] ** 2 + b[1] ** 2, c2 = c[0] ** 2 + c[1] ** 2;
+  const x = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d;
+  const y = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d;
+  return { x, y, r: Math.hypot(a[0] - x, a[1] - y) };
+}
+
 /**
- * mode 'outer': take the outermost strong edge on each ray (robust start).
- * mode 'near': take the edge nearest the guessed radius, even a weak one — a
- *   thin white rim outside a stripe counts, far-off grass highlights do not.
+ * Sub-pixel circle of a still ball.
+ *
+ * Along 72 rays from the guessed centre, every strong drop in the feature is
+ * an edge candidate (the ball's silhouette, but also carpet speckles, mat
+ * lines, a putter, shading inside the ball). The circle that the most rays
+ * agree on wins (RANSAC); ties go to the larger circle, because the
+ * silhouette is outside any shading arc. A drop is steepest exactly at a
+ * blurred step, so the edge is not biased by the blur.
+ *
+ * mode 'near': keep only the candidate nearest the guessed radius on each
+ * ray — used to refine a circle already found (a thin rim outside a stripe
+ * counts, far-off speckles do not).
  */
 export function measureCircle(roi: Img, offsetX: number, offsetY: number, cx: number, cy: number, dGuess: number,
-  mode: 'outer' | 'near' = 'outer'): Circle | null {
+  mode: 'consensus' | 'near' = 'consensus'): Circle | null {
   const { width: w, height: h } = roi;
   const f = boxBlur(featureMap(roi, ballness), w, h);
   const R = dGuess / 2, x0 = cx - offsetX, y0 = cy - offsetY;
-  const edges: [number, number][] = [];
+  const cands: [number, number][][] = []; // per ray
   for (let k = 0; k < 72; k++) {
     const a = (k / 72) * 2 * Math.PI, dx = Math.cos(a), dy = Math.sin(a);
     const at = (r: number) => bilinear(f, w, h, x0 + dx * r, y0 + dy * r);
     const ins: number[] = [], outs: number[] = [];
     for (let r = 0.45 * R; r <= 0.75 * R; r += 1) ins.push(at(r));
     for (let r = 1.3 * R; r <= 1.55 * R; r += 1) outs.push(at(r));
-    if (ins.some(isNaN) || outs.some(isNaN)) continue;
+    if (ins.some(isNaN) || outs.some(isNaN)) { cands.push([]); continue; }
     ins.sort((p, q) => p - q); outs.sort((p, q) => p - q);
     const inside = ins[ins.length >> 1], outside = outs[outs.length >> 1];
-    if (inside - outside < 60) continue;
-    // Edge = steepest drop along the ray. Shading inside the ball changes
-    // slowly; the ball-to-floor boundary is a step even on the shaded side,
-    // and a blurred step is steepest exactly at the step.
-    // Shading inside the ball can make a second, inner drop; the silhouette is
-    // always the outermost one, so take the outermost strong peak.
+    if (inside - outside < 60) { cands.push([]); continue; }
     const g = (r: number) => at(r - 1) - at(r + 1);
+    const lo = mode === 'near' ? R - Math.max(3, 0.12 * R) : 0.55 * R;
+    const hi = mode === 'near' ? R + Math.max(3, 0.12 * R) : 1.45 * R;
     let maxG = 0;
-    for (let r = 0.55 * R; r <= 1.45 * R; r += 0.5) maxG = Math.max(maxG, g(r));
-    let bestR = -1, bestG = 0;
-    if (mode === 'outer') {
-      const need = Math.max(0.4 * maxG, 0.15 * (inside - outside));
-      for (let r = 1.45 * R; r >= 0.55 * R; r -= 0.5) {
-        const v = g(r);
-        if (v >= need && v >= g(r + 0.5) && v >= g(r - 0.5)) { bestR = r; bestG = v; break; }
-      }
-    } else {
-      const need = 0.1 * (inside - outside), tol = Math.max(3, 0.12 * R);
-      let bestD = Infinity;
-      for (let r = R - tol; r <= R + tol; r += 0.5) {
-        const v = g(r);
-        if (v >= need && v >= g(r + 0.5) && v >= g(r - 0.5) && Math.abs(r - R) < bestD) { bestD = Math.abs(r - R); bestR = r; bestG = v; }
+    for (let r = lo; r <= hi; r += 0.5) maxG = Math.max(maxG, g(r));
+    const need = mode === 'near' ? 0.1 * (inside - outside) : Math.max(0.25 * maxG, 0.15 * (inside - outside));
+    const peaks: { r: number; v: number }[] = [];
+    for (let r = lo; r <= hi; r += 0.5) {
+      const v = g(r);
+      if (v >= need && v >= g(r + 0.5) && v > g(r - 0.5)) {
+        const gm = g(r - 0.5), gp = g(r + 0.5), den = gm - 2 * v + gp;
+        peaks.push({ r: r + (den < 0 ? (0.25 * (gm - gp)) / den : 0), v });
       }
     }
-    if (bestR < 0) continue;
-    // parabolic refinement of the peak
-    const gm = g(bestR - 0.5), gp = g(bestR + 0.5), den = gm - 2 * bestG + gp;
-    const re = bestR + (den < 0 ? (0.5 * 0.5 * (gm - gp)) / den : 0);
-    edges.push([x0 + dx * re, y0 + dy * re]);
+    let keep = peaks;
+    if (mode === 'near') keep = peaks.length ? [peaks.reduce((p, q) => (Math.abs(q.r - R) < Math.abs(p.r - R) ? q : p))] : [];
+    else keep = peaks.sort((p, q) => q.v - p.v).slice(0, 4); // strongest few
+    cands.push(keep.map((p) => [x0 + dx * p.r, y0 + dy * p.r] as [number, number]));
   }
-  let pts = edges;
-  if (pts.length < 24) return null;
-  let c = fitCircle(pts);
-  for (let it = 0; it < 3; it++) {
-    const res = pts.map(([x, y]) => Math.abs(Math.hypot(x - c.x, y - c.y) - c.r));
-    const keep = pts.filter((_, i) => res[i] < 1.5);
-    if (keep.length < 24 || keep.length === pts.length) break;
-    pts = keep; c = fitCircle(pts);
+  const rays = cands.map((c, i) => [i, c] as const).filter(([, c]) => c.length);
+  if (rays.length < 24) return null;
+
+  // consensus: the circle most rays agree on (within 1.2 px)
+  let best: { x: number; y: number; r: number } | null = null, bestScore = -1;
+  const score = (c: { x: number; y: number; r: number }) => {
+    let n = 0;
+    for (const [, cs] of rays) if (cs.some(([x, y]) => Math.abs(Math.hypot(x - c.x, y - c.y) - c.r) < 1.2)) n++;
+    return n + c.r * 1e-3; // tie → larger circle (the silhouette)
+  };
+  if (mode === 'near') best = { x: x0, y: y0, r: R };
+  else {
+    const rand = rng(7919);
+    for (let it = 0; it < 250; it++) {
+      const i = Math.floor(rand() * rays.length);
+      let j = Math.floor(rand() * rays.length), l = Math.floor(rand() * rays.length);
+      if (i === j || j === l || i === l) continue;
+      const pick = (q: number) => rays[q][1][Math.floor(rand() * rays[q][1].length)];
+      const c = circleFrom3(pick(i), pick(j), pick(l));
+      if (!c || c.r < 0.6 * R || c.r > 1.5 * R || Math.hypot(c.x - x0, c.y - y0) > 0.5 * R) continue;
+      const sc = score(c);
+      if (sc > bestScore) { bestScore = sc; best = c; }
+    }
+  }
+  if (!best) return null;
+
+  // one point per ray: the candidate nearest the chosen circle; then refine
+  let c = best;
+  let pts: [number, number][] = [];
+  for (let it = 0; it < 4; it++) {
+    pts = [];
+    for (const [, cs] of rays) {
+      let bp: [number, number] | null = null, bd = Infinity;
+      for (const q of cs) { const d = Math.abs(Math.hypot(q[0] - c.x, q[1] - c.y) - c.r); if (d < bd) { bd = d; bp = q; } }
+      if (bp && bd < 1.5) pts.push(bp);
+    }
+    if (pts.length < 24) return null;
+    c = fitCircle(pts);
   }
   const rms = Math.sqrt(pts.reduce((s, [x, y]) => s + (Math.hypot(x - c.x, y - c.y) - c.r) ** 2, 0) / pts.length);
   return { x: c.x + offsetX, y: c.y + offsetY, diameter: 2 * c.r, rays: pts.length, rms };
