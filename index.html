@@ -10,10 +10,21 @@
 <body>
   <header>
     <h1>퍼팅 분석기</h1>
-    <p class="sub">3단계 · 볼 스피드와 정확도 확인</p>
+    <p class="sub">4단계 · 그린 거리 환산</p>
   </header>
 
   <main>
+    <div class="green-setting">
+      <label for="stimp">그린 스피드 (스팀프)</label>
+      <div class="row">
+        <input id="stimp" type="number" step="0.1" min="4" max="16" inputmode="decimal" />
+        <select id="stimp-unit" aria-label="단위">
+          <option value="ft">ft</option>
+          <option value="m">m</option>
+        </select>
+      </div>
+    </div>
+
     <label class="pick">
       <input id="file" type="file" accept="video/*,.mov,.mp4,.m4v" />
       <span>슬로모 영상 고르기</span>
@@ -35,7 +46,7 @@
       </dl>
 
       <div class="speed">
-        <button id="analyze" type="button">공 찾고 볼 스피드 재기</button>
+        <button id="analyze" type="button">공 찾고 그린 거리 재기</button>
         <p id="analyze-status" class="status"></p>
         <div id="putts"></div>
       </div>

@@ -4,6 +4,7 @@ import { framesToCsv, summarize, type TimingSummary } from './timing';
 import { analyzeVideo, type Analysis } from './analyze';
 import type { Putt } from './track';
 import { setupBatch } from './batch';
+import { parseGreenSettings, puttGreenDistance, rollingSpeed, stimpMeters, type GreenSettings } from './green';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const fileInput = $<HTMLInputElement>('file');
@@ -19,6 +20,28 @@ const verifyOut = $('verify-result');
 const analyzeBtn = $<HTMLButtonElement>('analyze');
 const analyzeOut = $('analyze-status');
 const puttsBox = $('putts');
+const stimpIn = $<HTMLInputElement>('stimp');
+const unitIn = $<HTMLSelectElement>('stimp-unit');
+
+// green speed: remembered on this phone (if storage is allowed)
+const GREEN_KEY = 'putting.green';
+let green: GreenSettings = (() => { try { return parseGreenSettings(localStorage.getItem(GREEN_KEY)); } catch { return parseGreenSettings(null); } })();
+stimpIn.value = String(green.stimp);
+unitIn.value = green.unit;
+function onGreenChange() {
+  const v = Number(stimpIn.value);
+  const unit = unitIn.value === 'm' ? 'm' : 'ft';
+  // switching unit converts the number so the green stays the same
+  if (unit !== green.unit) {
+    const m = stimpMeters(green);
+    stimpIn.value = (unit === 'm' ? m : m / 0.3048).toFixed(unit === 'm' ? 2 : 1);
+  } else if (!(v > 0 && v < 30)) return;
+  green = { ...green, unit, stimp: Number(stimpIn.value) };
+  try { localStorage.setItem(GREEN_KEY, JSON.stringify(green)); } catch { /* private mode: keep in memory */ }
+  if (analysis) renderPutts(analysis);
+}
+stimpIn.addEventListener('input', onGreenChange);
+unitIn.addEventListener('change', onGreenChange);
 
 let track: VideoTrack | null = null;
 let data: Uint8Array | null = null;
@@ -236,11 +259,14 @@ function renderPutts(a: Analysis) {
     const card = document.createElement('section');
     card.className = 'putt';
     const fmt = (v: number, d = 2) => v.toFixed(d);
+    const dist = puttGreenDistance(p, green);
+    const roll = rollingSpeed(p);
+    const stimpText = `${green.stimp} ${green.unit}`;
     const rows: [string, string][] = [
-      ['굴러가기 시작 속도', p.rollSpeed !== undefined ? `${fmt(p.rollSpeed)} m/s (${fmt(p.rollStartTime! * 1000, 0)} ms 뒤)` : '화면 밖'],
-      ['계산 방식', p.launchMethod === 'two-phase' ? '미끄럼→구름 모델' : '처음 30 cm 2차식'],
+      ['굴러가기 시작', p.rollSpeed !== undefined ? `임팩트 ${fmt(p.rollStartTime! * 1000, 0)} ms 뒤` : '화면 밖 (임팩트 × 5/7로 계산)'],
+      ['볼 스피드 계산 방식', p.launchMethod === 'two-phase' ? '미끄럼→구름 모델' : '처음 30 cm 2차식'],
       ['미끄러질 때 감속', p.skidDecel !== undefined ? `${fmt(p.skidDecel)} m/s²` : `${fmt(p.deceleration)} m/s²`],
-      ['구를 때 감속', p.rollDecel !== undefined ? `${fmt(p.rollDecel)} m/s²` : '–'],
+      ['구를 때 감속 (매트)', p.rollDecel !== undefined ? `${fmt(p.rollDecel)} m/s²` : '–'],
       ['임팩트', `프레임 ${p.impactFrame + 1} · ${fmt(p.impactTime, 4)} s`],
       ['계산 구간', `${Math.round(p.windowMm[0])}–${Math.round(p.windowMm[1])} mm · ${p.pointsUsed}프레임`],
       ['자 (공 지름)', `${fmt(p.diameterPx, 1)} px → ${fmt(p.mmPerPx, 3)} mm/px`],
@@ -248,9 +274,13 @@ function renderPutts(a: Analysis) {
     ];
     card.innerHTML = `
       <h2>퍼트 ${n + 1}</h2>
-      <div class="big">${fmt(p.launchSpeed)}<small>m/s</small></div>
-      <p class="note">볼 스피드 (임팩트 순간)</p>
-      <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+      <div class="big">${fmt(dist)}<small>m</small></div>
+      <p class="note">그린에서 굴러갈 거리${green.unit === 'ft' ? ` (${fmt(dist / 0.3048, 1)} ft)` : ''} · 스팀프 ${stimpText}</p>
+      <div class="sub-speeds">
+        <div><span>볼 스피드 (임팩트)</span><b>${fmt(p.launchSpeed)} m/s</b></div>
+        <div><span>구르기 시작 속도 ${roll.measured ? '(측정)' : '(계산)'}</span><b>${fmt(roll.speed)} m/s</b></div>
+      </div>
+      <details><summary>자세한 측정값</summary><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></details>`;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'secondary';

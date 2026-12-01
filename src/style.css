@@ -142,3 +142,17 @@ button:disabled { opacity: .5; cursor: default; }
 .table-wrap tr.bad td { color: var(--err-text); }
 .table-wrap small { color: var(--muted); font-weight: 400; }
 table.judge td { white-space: normal; }
+
+.green-setting { margin: 0 0 16px; }
+.green-setting label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 4px; }
+.green-setting .row { display: grid; grid-template-columns: 1fr 88px; gap: 8px; }
+.green-setting input, .green-setting select {
+  min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface); color: var(--text); font: inherit; font-size: 18px; width: 100%;
+}
+.putt .sub-speeds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }
+.putt .sub-speeds div { background: var(--bg); border-radius: 10px; padding: 8px 10px; }
+.putt .sub-speeds span { display: block; color: var(--muted); font-size: 12px; }
+.putt .sub-speeds b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.putt details { margin: 0 0 12px; font-size: 14px; }
+.putt details summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
